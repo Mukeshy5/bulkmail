@@ -63,12 +63,15 @@ contextBridge.exposeInMainWorld('bulkMail', {
   contacts: {
     dashboard: () => ipcRenderer.invoke('contacts:dashboard'),
     list: (filters) => ipcRenderer.invoke('contacts:list', filters),
+    selectIds: (filters) => ipcRenderer.invoke('contacts:select-ids', filters),
     get: (id) => ipcRenderer.invoke('contacts:get', id),
     create: (input) => ipcRenderer.invoke('contacts:create', input),
     update: (id, input) => ipcRenderer.invoke('contacts:update', { id, input }),
     delete: (id) => ipcRenderer.invoke('contacts:delete', id),
     bulkDelete: (ids) => ipcRenderer.invoke('contacts:bulk-delete', ids),
     bulkStatus: (input) => ipcRenderer.invoke('contacts:bulk-status', input),
+    bulkCategory: (ids, category) =>
+      ipcRenderer.invoke('contacts:bulk-category', { ids, category }),
     bulkAssignTags: (ids, tags) =>
       ipcRenderer.invoke('contacts:bulk-tag', { ids, tags }),
     exportCsv: (filters) => ipcRenderer.invoke('contacts:export', filters),

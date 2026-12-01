@@ -33,6 +33,8 @@ Create the Super Admin account on a new database. The Users page can then create
 
 On Windows, the backend protects its SMTP encryption key with the Windows data protection API for the user account running the backend. On other platforms it uses a private key file alongside the database. To provide a key through a managed secret store, set `BULK_MAIL_CREDENTIAL_KEY` to a base64-encoded 32-byte key. Keep the same key when moving the database or restoring SMTP credentials under a different service account.
 
+Contacts can be imported from CSV, XLSX, or TXT files. TXT imports accept one email address per line or `Name <email>` entries; imported contacts remain pending until consent is recorded. Campaign audiences can combine lists, saved segments, and individually selected subscribers. Email content supports `{{name}}`, `{{email}}`, `{{company}}`, `{{designation}}`, `{{city}}`, and `{{country}}` personalization.
+
 ## Transfer an existing desktop database
 
 Close the old desktop app and stop the new backend. Before the new backend creates its database, run the following from the `backend` directory:

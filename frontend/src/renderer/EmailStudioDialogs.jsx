@@ -392,7 +392,7 @@ export function useMediaImage(id) {
       live = false;
     };
   }, [id]);
-  return assetCache.get(id) || (asset?.id === id ? asset.url : '');
+  return assetCache.get(id) || (asset && asset.id === id ? asset.url : '');
 }
 
 function MediaTile({ row, onPick, onCrop, onDelete, canEdit }) {

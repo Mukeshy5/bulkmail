@@ -33,7 +33,7 @@ import SmtpAccounts from './SmtpAccounts.jsx';
 import Analytics, { Reports } from './Analytics.jsx';
 import { Segments, SignupForms, Suppression } from './AudiencePages.jsx';
 import { Activity, Notifications, Settings, Users } from './AdminPages.jsx';
-import { Modal, useToast } from './ui.jsx';
+import { Modal, RenderErrorBoundary, useToast } from './ui.jsx';
 import { Action, call, useQuery } from './workspace-ui.jsx';
 
 const EmailTemplates = lazy(() => import('./EmailTemplates.jsx'));
@@ -245,79 +245,83 @@ export default function Workspace({ user, onSignOut }) {
           </div>
         </header>
         <main className="studio-main" key={key}>
-          {page === 'dashboard' && (
-            <Analytics
-              overview
-              user={user}
-              navigate={navigate}
-              canEdit={canEdit}
-            />
-          )}
-          {page === 'contacts' && (
-            <Contacts canEdit={canEdit} initialAction={action} />
-          )}
-          {page === 'lists' && (
-            <ContactLists
-              canEdit={canEdit}
-              initialAction={action}
-              navigate={navigate}
-            />
-          )}
-          {page === 'segments' && <Segments canEdit={canEdit} />}
-          {page === 'templates' && (
-            <Suspense
-              fallback={<p className="studio-empty">Loading templates…</p>}
-            >
-              <EmailTemplates
+          <RenderErrorBoundary>
+            {page === 'dashboard' && (
+              <Analytics
+                overview
+                user={user}
+                navigate={navigate}
                 canEdit={canEdit}
-                canSend={canSend}
-                userEmail={user.email}
+              />
+            )}
+            {page === 'contacts' && (
+              <Contacts canEdit={canEdit} initialAction={action} />
+            )}
+            {page === 'lists' && (
+              <ContactLists
+                canEdit={canEdit}
+                initialAction={action}
                 navigate={navigate}
               />
-            </Suspense>
-          )}
-          {page === 'builder' && (
-            <Suspense
-              fallback={<p className="studio-empty">Loading email builder…</p>}
-            >
-              <EmailBuilder
-                id={action}
+            )}
+            {page === 'segments' && <Segments canEdit={canEdit} />}
+            {page === 'templates' && (
+              <Suspense
+                fallback={<p className="studio-empty">Loading templates…</p>}
+              >
+                <EmailTemplates
+                  canEdit={canEdit}
+                  canSend={canSend}
+                  userEmail={user.email}
+                  navigate={navigate}
+                />
+              </Suspense>
+            )}
+            {page === 'builder' && (
+              <Suspense
+                fallback={
+                  <p className="studio-empty">Loading email builder…</p>
+                }
+              >
+                <EmailBuilder
+                  id={action}
+                  canEdit={canEdit}
+                  canSend={canSend}
+                  userEmail={user.email}
+                  navigate={navigate}
+                />
+              </Suspense>
+            )}
+            {page === 'forms' && <SignupForms canEdit={canEdit} />}
+            {['campaigns', 'schedule'].includes(page) && (
+              <Campaigns
                 canEdit={canEdit}
                 canSend={canSend}
-                userEmail={user.email}
+                initialAction={action}
+                calendar={page === 'schedule'}
                 navigate={navigate}
               />
-            </Suspense>
-          )}
-          {page === 'forms' && <SignupForms canEdit={canEdit} />}
-          {['campaigns', 'schedule'].includes(page) && (
-            <Campaigns
-              canEdit={canEdit}
-              canSend={canSend}
-              initialAction={action}
-              calendar={page === 'schedule'}
-              navigate={navigate}
-            />
-          )}
-          {page === 'smtp' && <SmtpAccounts canManage={admin} />}
-          {page === 'analytics' && <Analytics navigate={navigate} />}
-          {page === 'reports' && <Reports />}
-          {['queue', 'unsubscribes', 'bounces', 'complaints'].includes(
-            page,
-          ) && <Reports locked defaultType={page} />}
-          {page === 'suppression' && <Suppression canEdit={canEdit} />}
-          {page === 'notifications' && <Notifications />}
-          {page === 'activity' && admin && <Activity />}
-          {page === 'users' && admin && <Users user={user} />}
-          {page === 'settings' && (
-            <Settings
-              admin={admin}
-              user={user}
-              onSignOut={onSignOut}
-              theme={theme}
-              toggleTheme={toggleTheme}
-            />
-          )}
+            )}
+            {page === 'smtp' && <SmtpAccounts canManage={admin} />}
+            {page === 'analytics' && <Analytics navigate={navigate} />}
+            {page === 'reports' && <Reports />}
+            {['queue', 'unsubscribes', 'bounces', 'complaints'].includes(
+              page,
+            ) && <Reports locked defaultType={page} />}
+            {page === 'suppression' && <Suppression canEdit={canEdit} />}
+            {page === 'notifications' && <Notifications />}
+            {page === 'activity' && admin && <Activity />}
+            {page === 'users' && admin && <Users user={user} />}
+            {page === 'settings' && (
+              <Settings
+                admin={admin}
+                user={user}
+                onSignOut={onSignOut}
+                theme={theme}
+                toggleTheme={toggleTheme}
+              />
+            )}
+          </RenderErrorBoundary>
         </main>
       </div>
       {help && (

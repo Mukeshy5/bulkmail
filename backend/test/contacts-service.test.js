@@ -3,10 +3,13 @@ import { afterEach, test } from "node:test";
 import {
   createContact,
   createContactList,
+  bulkAssignCategory,
+  exportContacts,
   getContactListMembers,
   getDashboardSummary,
   listContacts,
   replaceContactListMembers,
+  selectContactIds,
   updateContact,
 } from "../src/contacts-service.js";
 import { openDatabase } from "../src/database.js";
@@ -65,8 +68,10 @@ test("contact search, list membership, and dashboard data use persisted rows", (
     fullName: "Ada Lovelace",
     email: "ada@example.com",
     company: "Analytical Engines",
+    designation: "Mathematician",
     phone: "555-0103",
     city: "London",
+    category: "Research",
   });
   const secondContact = createContact(database, null, {
     fullName: "Grace Hopper",
@@ -95,8 +100,52 @@ test("contact search, list membership, and dashboard data use persisted rows", (
   assert.equal(members.contacts.length, 1);
   assert.equal(dashboard.contacts.total, 2);
   assert.equal(dashboard.contacts.subscribed, 1);
+  assert.equal(dashboard.contacts.unsubscribed, 0);
   assert.equal(dashboard.contactLists, 1);
   assert.equal(secondContact.contact.subscriptionStatus, "subscribed");
+});
+
+test("contact filters, bulk category updates, and Excel exports use selected records", async () => {
+  const database = createTestDatabase();
+  const contact = createContact(database, null, {
+    fullName: "Ada Lovelace",
+    email: "ada@example.com",
+    company: "Analytical Engines",
+    designation: "Mathematician",
+    phone: "555-0103",
+    category: "Research",
+  });
+  const other = createContact(database, null, {
+    fullName: "Grace Hopper",
+    email: "grace@example.com",
+    company: "Navy Research",
+    phone: "555-0104",
+    category: "Engineering",
+    subscriptionStatus: "unsubscribed",
+  });
+
+  const filtered = listContacts(database, {
+    company: "Analytical",
+    category: "Research",
+  });
+  const changed = bulkAssignCategory(database, null, [contact.contact.id], "VIP");
+  const selected = selectContactIds(database, { category: "VIP" });
+  const exported = await exportContacts(
+    database,
+    { ids: [contact.contact.id] },
+    "xlsx",
+  );
+  const dashboard = getDashboardSummary(database);
+
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.contacts[0].designation, "Mathematician");
+  assert.deepEqual(changed, { ok: true, updated: 1 });
+  assert.deepEqual(selected.ids, [contact.contact.id]);
+  assert.equal(exported.ok, true);
+  assert.equal(exported.file.format, "xlsx");
+  assert.ok(Buffer.from(exported.file.base64, "base64").length > 0);
+  assert.equal(dashboard.contacts.unsubscribed, 1);
+  assert.equal(other.contact.subscriptionStatus, "unsubscribed");
 });
 
 test("manual contact creation and updates require name, email, company, and phone", () => {

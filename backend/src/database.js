@@ -190,6 +190,13 @@ const migrations = [
   CREATE TABLE webhook_receipts (token_hash TEXT PRIMARY KEY, created_at TEXT NOT NULL);`,
   "ALTER TABLE smtp_accounts ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'password' CHECK (auth_type IN ('password', 'google', 'microsoft'));",
   templateStudioSchema,
+  `ALTER TABLE contacts ADD COLUMN designation TEXT NOT NULL DEFAULT '';
+  CREATE TABLE campaign_contacts (
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    PRIMARY KEY (campaign_id, contact_id)
+  );
+  CREATE INDEX campaign_contacts_contact_idx ON campaign_contacts (contact_id);`,
 ];
 
 export function openDatabase(databasePath) {

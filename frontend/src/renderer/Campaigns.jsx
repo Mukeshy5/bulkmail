@@ -7,6 +7,7 @@ import {
   DataTable,
   ErrorText,
   Field,
+  initialActionString,
   localInput,
   QueryState,
   useQuery,
@@ -17,6 +18,7 @@ const empty = {
   description: '',
   campaignType: 'marketing',
   listIds: [],
+  contactIds: [],
   segmentId: '',
   exclusions: [],
   subject: '',
@@ -58,7 +60,9 @@ export default function Campaigns({
   });
   const [selected, setSelected] = useState(null);
   const initialOpenId = useRef(initialAction?.openId);
-  const [search, setSearch] = useState(initialAction?.search || '');
+  const [search, setSearch] = useState(
+    initialActionString(initialAction, 'search'),
+  );
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [month, setMonth] = useState(() =>
@@ -244,7 +248,8 @@ export default function Campaigns({
               </h2>
               <p>
                 {row.subject || 'Subject pending'} · {row.listIds?.length || 0}{' '}
-                lists{row.segmentId ? ' · 1 segment' : ''}
+                lists · {row.contactIds?.length || 0} individuals
+                {row.segmentId ? ' · 1 segment' : ''}
               </p>
               {row.scheduledAt && (
                 <p>
@@ -330,6 +335,9 @@ function Draft({ draft, resources, onClose, onSaved }) {
   );
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [contactSearch, setContactSearch] = useState('');
+  const [contactOptions, setContactOptions] = useState([]);
+  const [contactsLoading, setContactsLoading] = useState(false);
   const set = (key, value) =>
     setForm((previous) => {
       const source = resources.templates.find(
@@ -359,6 +367,36 @@ function Draft({ draft, resources, onClose, onSaved }) {
   const template = resources.templates.find(
     (item) => item.id === form.templateId,
   );
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      setContactsLoading(true);
+      window.bulkMail.contacts
+        .list({
+          search: contactSearch,
+          status: 'subscribed',
+          page: 1,
+          pageSize: 30,
+          sortBy: 'name',
+          sortOrder: 'asc',
+        })
+        .then((result) => {
+          if (!result.ok) throw new Error(result.error);
+          if (active) setContactOptions(result.contacts);
+        })
+        .catch((cause) => {
+          if (active) setError(cause.message);
+        })
+        .finally(() => {
+          if (active) setContactsLoading(false);
+        });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [contactSearch]);
 
   async function save() {
     setError('');
@@ -459,6 +497,52 @@ function Draft({ draft, resources, onClose, onSaved }) {
                 </p>
               )}
             </fieldset>
+            <section className="studio-wide">
+              <Field label="Add individual subscribed contacts">
+                <input
+                  type="search"
+                  value={contactSearch}
+                  onChange={(e) => setContactSearch(e.target.value)}
+                  placeholder="Search by name, email, company, or city"
+                />
+              </Field>
+              <p className="studio-muted">
+                {form.contactIds.length} individual contacts selected. Only
+                subscribed, unsuppressed contacts are eligible to receive a
+                campaign.
+              </p>
+              {contactsLoading ? (
+                <p className="studio-empty">Loading eligible contacts…</p>
+              ) : contactOptions.length ? (
+                <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 p-2">
+                  {contactOptions.map((contact) => (
+                    <label className="studio-check" key={contact.id}>
+                      <input
+                        type="checkbox"
+                        checked={form.contactIds.includes(contact.id)}
+                        onChange={(e) =>
+                          e.target.checked && form.contactIds.length >= 5000
+                            ? setError(
+                                'Select no more than 5,000 individual contacts.',
+                              )
+                            : set(
+                                'contactIds',
+                                e.target.checked
+                                  ? [...form.contactIds, contact.id]
+                                  : form.contactIds.filter(
+                                      (id) => id !== contact.id,
+                                    ),
+                              )
+                        }
+                      />
+                      {contact.fullName} · {contact.email}
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <p className="studio-empty">No subscribed contacts found.</p>
+              )}
+            </section>
             <Field label="Saved segment">
               <select {...text('segmentId')}>
                 <option value="">No segment</option>
@@ -540,7 +624,8 @@ function Draft({ draft, resources, onClose, onSaved }) {
           <div className="studio-wide">
             <p>
               {form.name || 'Untitled campaign'} · {form.listIds.length}{' '}
-              selected lists{form.segmentId && ' · 1 segment'}
+              selected lists · {form.contactIds.length} individuals
+              {form.segmentId && ' · 1 segment'}
             </p>
             <p className="studio-muted">
               Save the draft to check subscriber eligibility and sender
@@ -715,8 +800,16 @@ function CampaignProgress({ data }) {
       <h2>Queue progress</h2>
       <p>
         {processed} of {data.total} processed · {data.states.submitted || 0}{' '}
-        submitted · {data.states.failed || 0} failed · {data.remaining}{' '}
-        remaining
+        submitted · {data.delivered} delivered · {data.states.failed || 0}{' '}
+        failed · {data.bounced} bounced · {data.unsubscribed} unsubscribed ·{' '}
+        {data.remaining} remaining
+      </p>
+      <p className="studio-muted">
+        Open rate:{' '}
+        {data.rates.open === null ? 'not tracked' : data.rates.open + '%'}
+        {' · '}
+        Click rate:{' '}
+        {data.rates.click === null ? 'not tracked' : data.rates.click + '%'}
       </p>
       <progress
         aria-label="Sending progress"

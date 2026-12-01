@@ -22,6 +22,7 @@ const tables = [
   'smtp_accounts',
   'campaigns',
   'campaign_lists',
+  'campaign_contacts',
   'campaign_recipients',
   'email_queue',
   'email_logs',

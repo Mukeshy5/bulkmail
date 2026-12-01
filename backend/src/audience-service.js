@@ -139,10 +139,11 @@ function matchesRule(rule, contact, lists, engagement) {
 
 export function resolveAudience(
   db,
-  { listIds = [], segmentId, exclusions = [] },
+  { listIds = [], contactIds = [], segmentId, exclusions = [] },
 ) {
-  if (!listIds.length && !segmentId) return [];
+  if (!listIds.length && !contactIds.length && !segmentId) return [];
   const selected = new Set(listIds);
+  const selectedContacts = new Set(contactIds);
   const excluded = new Set(exclusions.map((email) => email.toLowerCase()));
   const segment =
     segmentId && listSegments(db).find((row) => row.id === segmentId);
@@ -176,6 +177,7 @@ export function resolveAudience(
     .all()
     .filter((contact) => {
       if (excluded.has(contact.email.toLowerCase())) return false;
+      if (selectedContacts.has(contact.id)) return true;
       if (membership.has(contact.id)) return true;
       if (!segment) return false;
       const matches = (rule) => matchesRule(rule, contact, lists, engagement);
@@ -195,6 +197,10 @@ export function campaignAudience(db, id) {
       .prepare('SELECT list_id FROM campaign_lists WHERE campaign_id = ?')
       .all(id)
       .map((row) => row.list_id),
+    contactIds: db
+      .prepare('SELECT contact_id FROM campaign_contacts WHERE campaign_id = ?')
+      .all(id)
+      .map((row) => row.contact_id),
     segmentId: campaign.segment_id,
     exclusions: JSON.parse(campaign.exclusions),
   };

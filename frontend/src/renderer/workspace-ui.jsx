@@ -7,6 +7,12 @@ export async function call(method, input) {
   return result;
 }
 
+export function initialActionString(action, key) {
+  return action && typeof action === 'object' && typeof action[key] === 'string'
+    ? action[key]
+    : '';
+}
+
 export function useQuery(method, input, revision = 0, every = 0) {
   const [state, setState] = useState({ data: null, error: '' });
   useEffect(() => {

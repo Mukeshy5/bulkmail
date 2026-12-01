@@ -15,12 +15,15 @@ const problem = (error) => ({ ok: false, error });
 
 export function personalize(source, contact, unsubscribe, html = false) {
   const fields = {
+    name: contact.full_name || contact.first_name || 'there',
     first_name: 'there',
     last_name: '',
     full_name: 'there',
     email: '',
     company: '',
+    designation: '',
     country: '',
+    city: '',
     phone: '',
     current_date: new Date().toLocaleDateString('en-CA'),
     unsubscribe_url: unsubscribe,
@@ -30,8 +33,12 @@ export function personalize(source, contact, unsubscribe, html = false) {
     (match, key, double, single, escapedDouble, escapedSingle) => {
       const name = key.toLowerCase();
       if (!Object.hasOwn(fields, name)) return match;
+      const contactValue =
+        name === 'name'
+          ? contact.full_name || contact.first_name
+          : contact[name];
       const value =
-        (name === 'unsubscribe_url' ? unsubscribe : contact[name]) ||
+        (name === 'unsubscribe_url' ? unsubscribe : contactValue) ||
         double ||
         single ||
         escapedDouble ||

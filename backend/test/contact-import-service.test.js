@@ -85,7 +85,44 @@ test("import rejects unsupported formats and missing email mapping", async () =>
   });
 
   assert.equal(unsupported.ok, false);
-  assert.match(unsupported.error, /Only \.csv and \.xlsx/);
+  assert.match(unsupported.error, /Only \.csv, \.xlsx, and \.txt/);
   assert.equal(unmapped.ok, false);
   assert.match(unmapped.error, /Map a spreadsheet column to Email/);
+});
+
+test("TXT email lists import with inferred names and can assign multiple lists", async () => {
+  const database = createTestDatabase();
+  const firstList = database
+    .prepare(
+      "INSERT INTO contact_lists VALUES ('list-a', 'List A', '', 'now', 'now')",
+    )
+    .run();
+  const secondList = database
+    .prepare(
+      "INSERT INTO contact_lists VALUES ('list-b', 'List B', '', 'now', 'now')",
+    )
+    .run();
+  assert.equal(firstList.changes, 1);
+  assert.equal(secondList.changes, 1);
+
+  const result = await importContacts(database, null, {
+    fileName: "subscribers.txt",
+    fileData: new TextEncoder().encode(
+      "ada.lovelace@example.com\r\nGrace Hopper <grace@example.com>\r\n",
+    ),
+    mapping: { fullName: "Full Name", email: "Email" },
+    listIds: ["list-a", "list-b"],
+  });
+  const members = database
+    .prepare("SELECT list_id, contact_id FROM contact_list_members ORDER BY list_id")
+    .all();
+  const ada = database
+    .prepare("SELECT full_name, designation FROM contacts WHERE email = ?")
+    .get("ada.lovelace@example.com");
+
+  assert.equal(result.ok, true);
+  assert.equal(result.report.imported, 2);
+  assert.equal(ada.full_name, "ada lovelace");
+  assert.equal(ada.designation, "");
+  assert.equal(members.length, 4);
 });

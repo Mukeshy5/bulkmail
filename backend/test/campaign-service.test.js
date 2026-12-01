@@ -15,7 +15,7 @@ import {
   listEmailTemplates,
   updateEmailTemplate,
 } from '../src/email-template-service.js';
-import { createContactList } from '../src/contacts-service.js';
+import { createContact, createContactList } from '../src/contacts-service.js';
 import { openDatabase } from '../src/database.js';
 
 const databases = [];
@@ -187,4 +187,33 @@ test('campaign drafts reject invalid references and protect non-draft campaigns'
   );
   assert.equal(update.ok, false);
   assert.match(update.error, /Only draft/);
+});
+
+test('campaign drafts persist individual recipients when updated or duplicated', () => {
+  const database = createTestDatabase();
+  const contact = createContact(database, null, {
+    fullName: 'Ada Lovelace',
+    email: 'ada@example.com',
+    company: 'Analytical Engines',
+    phone: '555-0103',
+  });
+  const draft = createCampaignDraft(
+    database,
+    null,
+    campaignInput({ contactIds: [contact.contact.id, contact.contact.id] }),
+  );
+
+  assert.equal(draft.ok, true);
+  assert.deepEqual(draft.campaign.contactIds, [contact.contact.id]);
+
+  const updated = updateCampaignDraft(
+    database,
+    null,
+    draft.campaign.id,
+    campaignInput({ contactIds: [contact.contact.id] }),
+  );
+  const duplicate = duplicateCampaignDraft(database, null, draft.campaign.id);
+
+  assert.deepEqual(updated.campaign.contactIds, [contact.contact.id]);
+  assert.deepEqual(duplicate.campaign.contactIds, [contact.contact.id]);
 });

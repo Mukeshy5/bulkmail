@@ -11,18 +11,20 @@ import {
 import { loginUser, registerUser } from './auth-service.js';
 import {
   bulkAssignTags,
+  bulkAssignCategory,
   bulkDeleteContacts,
   createContact,
   createContactList,
   deleteContact,
   deleteContactList,
-  exportContactsCsv,
+  exportContacts,
   getContact,
   getContactListMembers,
   getDashboardSummary,
   listContactLists,
   listContacts,
   replaceContactListMembers,
+  selectContactIds,
   transferContacts,
   updateContact,
   updateContactList,
@@ -130,6 +132,9 @@ export function createDesktopApp(
 
   register('contacts:dashboard', read, () => getDashboardSummary(db));
   register('contacts:list', read, (input) => listContacts(db, input));
+  register('contacts:select-ids', read, (filters) =>
+    selectContactIds(db, filters),
+  );
   register('contacts:get', read, (id) => getContact(db, id));
   register('contacts:create', edit, (input, user) =>
     createContact(db, user.id, input),
@@ -146,27 +151,25 @@ export function createDesktopApp(
   register('contacts:bulk-tag', edit, ({ ids, tags }, user) =>
     bulkAssignTags(db, user.id, ids, tags),
   );
+  register('contacts:bulk-category', edit, ({ ids, category }, user) =>
+    bulkAssignCategory(db, user.id, ids, category),
+  );
   register('contacts:bulk-status', edit, (input, user) =>
     updateContactStatuses(db, user.id, input),
   );
-  register('contacts:export', read, (filters) => {
-    const result = exportContactsCsv(db, filters);
-    if (!result.ok) return result;
-    return {
-      ok: true,
-      count: result.count,
-      file: { name: 'contacts.csv', format: 'csv', text: result.csv },
-    };
-  });
+  register('contacts:export', read, (input) =>
+    exportContacts(db, input?.filters || input, input?.format || 'csv'),
+  );
   register('contacts:preview-import', read, (input) => {
     const file = uploadedFile(input);
     return file
       ? previewContactImport(file)
-      : failed('Choose a valid CSV or XLSX file up to 10 MB.');
+      : failed('Choose a valid CSV, XLSX, or TXT file up to 10 MB.');
   });
   register('contacts:import', edit, async (input, user) => {
     const file = uploadedFile(input);
-    if (!file) return failed('Choose a valid CSV or XLSX file up to 10 MB.');
+    if (!file)
+      return failed('Choose a valid CSV, XLSX, or TXT file up to 10 MB.');
     const result = await importContacts(db, user.id, file);
     if (result.ok) notify(db, 'import.completed', 'Contact import completed.');
     return result;

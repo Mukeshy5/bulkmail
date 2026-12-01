@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDatabase } from "../src/database.js";
 import { createCampaignDraft } from "../src/campaign-service.js";
+import { importContacts } from "../src/contact-import-service.js";
 import {
   createContact,
   createContactList,
+  getContact,
   replaceContactListMembers,
+  updateContact,
 } from "../src/contacts-service.js";
 import { saveSegment, resolveAudience, listSegments } from "../src/audience-service.js";
-import { createDeliveryWorker, planCampaign, scheduleDate } from "../src/delivery-service.js";
+import { createDeliveryWorker, personalize, planCampaign, scheduleDate } from "../src/delivery-service.js";
 import { campaignMetrics, analytics, report } from "../src/report-service.js";
 import { saveSettings, setSetting } from "../src/operations.js";
 
@@ -61,6 +64,105 @@ test("schedule converts wall-clock times and rejects ambiguous DST times", () =>
   assert.equal(scheduleDate("2030-03-10T02:30", "America/New_York"), null);
 });
 
+test("personalization supports common contact fields and escapes HTML values", () => {
+  const rendered = personalize(
+    "{{name}}|{{email}}|{{company}}|{{designation}}|{{city}}|{{country}}",
+    {
+      full_name: "Ada <Lovelace>",
+      email: "ada@example.test",
+      company: "Analytical Engines",
+      designation: "Mathematician",
+      city: "London",
+      country: "UK",
+    },
+    "https://public.example.test/unsubscribe",
+    true,
+  );
+
+  assert.equal(
+    rendered,
+    "Ada &lt;Lovelace&gt;|ada@example.test|Analytical Engines|Mathematician|London|UK",
+  );
+});
+
+test("campaigns can target selected subscribed contacts without a group", (t) => {
+  const { db, contact, campaign } = fixture(t);
+  const active = contact("selected@example.test", "Selected Contact");
+  const pending = contact(
+    "pending@example.test",
+    "Pending Contact",
+    "pending",
+  );
+  const draft = campaign({
+    contactIds: [active.id, pending.id, active.id],
+  });
+
+  const planned = planCampaign(db, null, draft.id);
+  const recipients = db
+    .prepare("SELECT email FROM campaign_recipients WHERE campaign_id = ?")
+    .all(draft.id);
+
+  assert.equal(planned.ok, true);
+  assert.equal(planned.count, 1);
+  assert.deepEqual(recipients.map((row) => row.email), [active.email]);
+});
+
+test("imported contacts can be consent-confirmed and sent through campaign completion", async (t) => {
+  const { db, campaign } = fixture(t);
+  const imported = await importContacts(db, null, {
+    fileName: "audience.csv",
+    fileData: new TextEncoder().encode(
+      "Full Name,Email,Company,Phone\nAda Lovelace,ada@example.test,Analytical Engines,555-0101\n",
+    ),
+    mapping: {
+      fullName: "Full Name",
+      email: "Email",
+      company: "Company",
+      phone: "Phone",
+    },
+  });
+  const row = db
+    .prepare("SELECT id FROM contacts WHERE email = ?")
+    .get("ada@example.test");
+  const pending = getContact(db, row.id).contact;
+  const confirmed = updateContact(db, null, row.id, {
+    ...pending,
+    subscriptionStatus: "subscribed",
+    consentSource: "Confirmed website form",
+    consentAt: new Date().toISOString().slice(0, 10),
+  });
+  const draft = campaign({
+    subject: "Hello {{name}}",
+    customHtml: "<p>Welcome {{name}} from {{company}}</p>",
+    contactIds: [row.id],
+  });
+  const planned = planCampaign(db, null, draft.id);
+  const messages = [];
+  const worker = createDeliveryWorker(db, {
+    decrypt: () => "password",
+    checkPublicService: async () => true,
+    createTransport: () => ({
+      close() {},
+      async sendMail(mail) {
+        messages.push(mail);
+        return { accepted: [mail.to.address] };
+      },
+    }),
+  });
+  await worker.tick();
+  const metrics = campaignMetrics(db, draft.id);
+
+  assert.equal(imported.report.imported, 1);
+  assert.equal(pending.subscriptionStatus, "pending");
+  assert.equal(confirmed.contact.subscriptionStatus, "subscribed");
+  assert.equal(planned.count, 1);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].to.address, "ada@example.test");
+  assert.match(messages[0].html, /Welcome Ada Lovelace from Analytical Engines/);
+  assert.equal(metrics.campaign.status, "completed");
+  assert.equal(metrics.states.submitted, 1);
+});
+
 test("campaign queue deduplicates, rechecks consent, and records SMTP submission separately from delivery", async (t) => {
   const { db, contact, list, campaign } = fixture(t);
   const optIn = contact("ready@example.test", "Alice Ready");
@@ -108,6 +210,8 @@ test("campaign queue deduplicates, rechecks consent, and records SMTP submission
     skipped: 1,
     submitted: 1,
   });
+  assert.equal(campaignMetrics(db, draft.id).rates.open, 0);
+  assert.equal(campaignMetrics(db, draft.id).delivered, 0);
   assert.equal(analytics(db, {}).submitted, 1);
   assert.equal(report(db, { type: "campaigns" }).rows[0].delivered, 0);
 });

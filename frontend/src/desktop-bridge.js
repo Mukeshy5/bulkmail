@@ -51,6 +51,7 @@ const forwarded = [
   'workspace:openForm',
   'contacts:dashboard',
   'contacts:list',
+  'contacts:select-ids',
   'contacts:get',
   'contacts:create',
   'contacts:update',
@@ -58,6 +59,7 @@ const forwarded = [
   'contacts:bulk-delete',
   'contacts:bulk-status',
   'contacts:bulk-tag',
+  'contacts:bulk-category',
   'contacts:export',
   'contacts:preview-import',
   'contacts:import',
@@ -346,7 +348,7 @@ export function registerDesktopBridge(getWindow) {
             'The selected file could not be read. Choose it again.',
           );
         if (bytes.byteLength > maxImportBytes)
-          return failed('Choose a CSV or XLSX file up to 10 MB.');
+          return failed('Choose a CSV, XLSX, or TXT file up to 10 MB.');
         input = { ...input, fileData: bytes.toString('base64') };
       }
       if (name === 'workspace:chooseBackupFolder') {

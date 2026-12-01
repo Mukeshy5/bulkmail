@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { ErrorPanel, Modal, PageHeading, useToast } from './ui.jsx';
+import { initialActionString } from './workspace-ui.jsx';
 
 const memberPageSize = 50;
 
 export default function ContactLists({ canEdit, initialAction, navigate }) {
   const [lists, setLists] = useState([]);
-  const [search, setSearch] = useState(initialAction?.search || '');
+  const [search, setSearch] = useState(
+    initialActionString(initialAction, 'search'),
+  );
   const [appliedSearch, setAppliedSearch] = useState(
-    initialAction?.search || '',
+    initialActionString(initialAction, 'search'),
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');

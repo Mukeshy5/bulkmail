@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from 'react';
+import { Component, createContext, useContext, useEffect, useRef } from 'react';
 
 export const ToastContext = createContext(() => {});
 
@@ -184,4 +184,32 @@ export function ErrorPanel({ message, onRetry }) {
       )}
     </section>
   );
+}
+
+export class RenderErrorBoundary extends Component {
+  state = { error: null };
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error(
+      'Workspace page failed to render.',
+      error,
+      info.componentStack,
+    );
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <ErrorPanel
+        message={
+          this.state.error.message || 'An unexpected rendering error occurred.'
+        }
+        onRetry={() => this.setState({ error: null })}
+      />
+    );
+  }
 }

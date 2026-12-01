@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import ExcelJS from "exceljs";
 
 const subscriptionStatuses = new Set([
   "pending",
@@ -26,6 +27,7 @@ function contactFromRow(row) {
     lastName: row.last_name,
     email: row.email,
     company: row.company,
+    designation: row.designation,
     phone: row.phone,
     country: row.country,
     city: row.city,
@@ -131,6 +133,7 @@ export function validateContact(input, { requireCompanyAndPhone = false } = {}) 
 
   const textFields = [
     ["company", 150],
+    ["designation", 150],
     ["phone", 50],
     ["country", 100],
     ["city", 100],
@@ -229,12 +232,12 @@ export function createContact(database, actorUserId, input) {
       database
         .prepare(
           `INSERT INTO contacts (
-            id, full_name, first_name, last_name, email, company, phone, country,
+            id, full_name, first_name, last_name, email, company, designation, phone, country,
             city, category, tags, subscription_status, consent_source, consent_at,
             source, address, consent_evidence, custom_fields,
             created_at, updated_at
           ) VALUES (
-            @id, @fullName, @firstName, @lastName, @email, @company, @phone,
+            @id, @fullName, @firstName, @lastName, @email, @company, @designation, @phone,
             @country, @city, @category, @tags, @subscriptionStatus, @consentSource,
             @consentAt, @source, @address, @consentEvidence, @customFields, @createdAt, @updatedAt
           )`,
@@ -305,6 +308,7 @@ export function updateContact(database, actorUserId, id, input) {
             last_name = @lastName,
             email = @email,
             company = @company,
+            designation = @designation,
             phone = @phone,
             country = @country,
             city = @city,
@@ -363,6 +367,27 @@ function contactFilters(filters = {}) {
     );
     values.push(filters.listId);
   }
+  if (typeof filters.company === "string" && filters.company.trim()) {
+    clauses.push("company LIKE ?");
+    values.push(`%${filters.company.trim().slice(0, 100)}%`);
+  }
+  if (typeof filters.category === "string" && filters.category.trim()) {
+    clauses.push("category = ? COLLATE NOCASE");
+    values.push(filters.category.trim().slice(0, 100));
+  }
+  if (filters.ids !== undefined) {
+    if (
+      !Array.isArray(filters.ids) ||
+      filters.ids.length > 5000 ||
+      filters.ids.some((id) => typeof id !== "string")
+    ) {
+      return { error: "Select up to 5,000 valid contacts to export." };
+    }
+    const ids = [...new Set(filters.ids)];
+    if (!ids.length) return { error: "Select at least one contact to export." };
+    clauses.push(`id IN (${ids.map(() => "?").join(", ")})`);
+    values.push(...ids);
+  }
 
   return {
     where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "",
@@ -415,10 +440,10 @@ export function bulkDeleteContacts(database, actorUserId, ids) {
   if (
     !Array.isArray(ids) ||
     ids.length === 0 ||
-    ids.length > 500 ||
+    ids.length > 5000 ||
     ids.some((id) => typeof id !== "string")
   ) {
-    return { ok: false, error: "Select between 1 and 500 contacts." };
+    return { ok: false, error: "Select between 1 and 5,000 contacts." };
   }
   const uniqueIds = [...new Set(ids)];
   const placeholders = uniqueIds.map(() => "?").join(", ");
@@ -446,10 +471,10 @@ export function bulkAssignTags(database, actorUserId, ids, inputTags) {
   if (
     !Array.isArray(ids) ||
     ids.length === 0 ||
-    ids.length > 500 ||
+    ids.length > 5000 ||
     ids.some((id) => typeof id !== "string")
   ) {
-    return { ok: false, error: "Select between 1 and 500 contacts." };
+    return { ok: false, error: "Select between 1 and 5,000 contacts." };
   }
   const normalized = normalizeTags(inputTags);
   if (normalized.error || normalized.tags.length === 0) {
@@ -489,7 +514,8 @@ export function getDashboardSummary(database) {
       `SELECT
         COUNT(*) AS total,
         SUM(subscription_status = 'subscribed') AS subscribed,
-        SUM(subscription_status = 'pending') AS pending
+        SUM(subscription_status = 'pending') AS pending,
+        SUM(subscription_status = 'unsubscribed') AS unsubscribed
       FROM contacts`,
     )
     .get();
@@ -516,12 +542,31 @@ export function getDashboardSummary(database) {
       total: contactCounts.total,
       subscribed: contactCounts.subscribed || 0,
       pending: contactCounts.pending || 0,
+      unsubscribed: contactCounts.unsubscribed || 0,
     },
     contactLists: listCount,
     suppressedAddresses: suppressionCount,
     statusDistribution,
     recentActivity,
   };
+}
+
+export function selectContactIds(database, filters = {}) {
+  const filtered = contactFilters(filters);
+  if (filtered.error) return { ok: false, error: filtered.error };
+  const rows = database
+    .prepare(
+      `SELECT id FROM contacts ${filtered.where}
+       ORDER BY created_at DESC LIMIT 5001`,
+    )
+    .all(...filtered.values);
+  if (rows.length > 5000) {
+    return {
+      ok: false,
+      error: "More than 5,000 contacts match. Add filters before selecting all.",
+    };
+  }
+  return { ok: true, ids: rows.map((row) => row.id), count: rows.length };
 }
 
 export function listContactLists(database, search = "") {
@@ -719,12 +764,12 @@ export function replaceContactListMembers(database, actorUserId, listId, contact
   return { ok: true, memberCount: uniqueIds.length };
 }
 
-export function exportContactsCsv(database, filters = {}) {
+function contactExportRows(database, filters = {}) {
   const filtered = contactFilters(filters);
   if (filtered.error) return { ok: false, error: filtered.error };
   const rows = database
     .prepare(
-      `SELECT full_name, first_name, last_name, email, company, phone, country,
+      `SELECT full_name, first_name, last_name, email, company, designation, phone, country,
         city, category, tags, subscription_status, consent_source, consent_at,
         source, address, consent_evidence, custom_fields,
         created_at, updated_at
@@ -738,6 +783,7 @@ export function exportContactsCsv(database, filters = {}) {
     ["Last Name", "last_name"],
     ["Email", "email"],
     ["Company", "company"],
+    ["Designation", "designation"],
     ["Phone", "phone"],
     ["Country", "country"],
     ["City", "city"],
@@ -753,15 +799,21 @@ export function exportContactsCsv(database, filters = {}) {
     ["Date Added", "created_at"],
     ["Last Updated", "updated_at"],
   ];
+  return { ok: true, rows, columns };
+}
+
+export function exportContactsCsv(database, filters = {}) {
+  const dataset = contactExportRows(database, filters);
+  if (!dataset.ok) return dataset;
   const escapeCsv = (value) => {
     const text = String(value ?? "");
     const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
     return `"${safeText.replaceAll('"', '""')}"`;
   };
   const csv = [
-    columns.map(([label]) => escapeCsv(label)).join(","),
-    ...rows.map((row) =>
-      columns
+    dataset.columns.map(([label]) => escapeCsv(label)).join(","),
+    ...dataset.rows.map((row) =>
+      dataset.columns
         .map(([, field]) =>
           escapeCsv(field === "tags" ? JSON.parse(row[field]).join(", ") : row[field]),
         )
@@ -769,14 +821,105 @@ export function exportContactsCsv(database, filters = {}) {
     ),
   ].join("\r\n");
 
-  return { ok: true, csv, count: rows.length };
+  return { ok: true, csv, count: dataset.rows.length };
+}
+
+export async function exportContacts(database, filters = {}, format = "csv") {
+  const dataset = contactExportRows(database, filters);
+  if (!dataset.ok) return dataset;
+  if (!["csv", "xlsx"].includes(format)) {
+    return { ok: false, error: "Choose CSV or Excel for the contact export." };
+  }
+  if (format === "csv") {
+    const result = exportContactsCsv(database, filters);
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      count: result.count,
+      file: { name: "contacts.csv", format: "csv", text: result.csv },
+    };
+  }
+
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Contacts");
+  sheet.columns = dataset.columns.map(([header, key]) => ({
+    header,
+    key,
+    width: Math.min(Math.max(header.length + 4, 16), 32),
+  }));
+  sheet.views = [{ state: "frozen", ySplit: 1 }];
+  sheet.getRow(1).font = { bold: true };
+  const safeCell = (value) =>
+    typeof value === "string" && /^\s*[=+\-@]/.test(value)
+      ? "'" + value
+      : (value ?? "");
+  for (const row of dataset.rows) {
+    sheet.addRow(
+      Object.fromEntries(
+        dataset.columns.map(([, key]) => [
+          key,
+          safeCell(key === "tags"
+            ? JSON.parse(row[key]).join(", ")
+            : row[key]),
+        ]),
+      ),
+    );
+  }
+  return {
+    ok: true,
+    count: dataset.rows.length,
+    file: {
+      name: "contacts.xlsx",
+      format: "xlsx",
+      base64: Buffer.from(await workbook.xlsx.writeBuffer()).toString("base64"),
+    },
+  };
+}
+
+export function bulkAssignCategory(database, actorUserId, ids, inputCategory) {
+  if (
+    !Array.isArray(ids) ||
+    ids.length === 0 ||
+    ids.length > 5000 ||
+    ids.some((id) => typeof id !== "string")
+  ) {
+    return { ok: false, error: "Select between 1 and 5,000 contacts." };
+  }
+  const category =
+    typeof inputCategory === "string" ? inputCategory.trim() : "";
+  if (category.length > 100) {
+    return { ok: false, error: "Categories can be up to 100 characters." };
+  }
+
+  const update = database.transaction(() => {
+    const statement = database.prepare(
+      "UPDATE contacts SET category = ?, updated_at = ? WHERE id = ?",
+    );
+    const now = new Date().toISOString();
+    let updated = 0;
+    for (const id of new Set(ids)) {
+      updated += statement.run(category, now, id).changes;
+    }
+    if (updated) {
+      recordActivity(
+        database,
+        actorUserId,
+        "contacts.category_updated",
+        "contacts",
+        null,
+        `Category updated for ${updated} contacts`,
+      );
+    }
+    return updated;
+  });
+  return { ok: true, updated: update.immediate() };
 }
 
 export function transferContacts(database, actor, { ids, destination, source, move = false } = {}) {
   if (
     !Array.isArray(ids) ||
     !ids.length ||
-    ids.length > 1000 ||
+    ids.length > 5000 ||
     !ids.every((id) => typeof id === "string") ||
     typeof destination !== "string" ||
     (move && (typeof source !== "string" || source === destination))
@@ -819,7 +962,7 @@ export function updateContactStatuses(database, actor, { ids, status } = {}) {
   if (
     !Array.isArray(ids) ||
     !ids.length ||
-    ids.length > 1000 ||
+    ids.length > 5000 ||
     !ids.every((id) => typeof id === "string") ||
     !["subscribed", "pending", "unsubscribed", "blocked"].includes(status)
   ) {

@@ -49,7 +49,7 @@ function validateHeaders(headers) {
 
 async function parseFile(input) {
   if (!input || typeof input.fileName !== 'string') {
-    return { ok: false, error: 'Choose a CSV or XLSX file.' };
+    return { ok: false, error: 'Choose a CSV, XLSX, or TXT file.' };
   }
   const bytes = fileBytes(input.fileData);
   if (!bytes?.length) {
@@ -64,7 +64,24 @@ async function parseFile(input) {
   let headers;
   let rawRows;
 
-  if (extension === '.csv') {
+  if (extension === '.txt') {
+    const lines = bytes
+      .toString('utf8')
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!lines.length) return { ok: false, error: 'The TXT file has no rows.' };
+    headers = ['Full Name', 'Email'];
+    rawRows = lines.map((line) => {
+      const namedAddress = line.match(/^(.*?)\s*<([^<>]+)>$/);
+      const email = namedAddress ? namedAddress[2].trim() : line;
+      const fullName = namedAddress
+        ? namedAddress[1].trim()
+        : (email.split('@')[0] || email).replace(/[._+-]+/g, ' ');
+      return { 'Full Name': fullName || email, Email: email };
+    });
+  } else if (extension === '.csv') {
     let rows;
     try {
       rows = parse(bytes.toString('utf8'), {
@@ -123,7 +140,10 @@ async function parseFile(input) {
       if (Object.values(record).some(Boolean)) rawRows.push(record);
     }
   } else {
-    return { ok: false, error: 'Only .csv and .xlsx files are supported.' };
+    return {
+      ok: false,
+      error: 'Only .csv, .xlsx, and .txt files are supported.',
+    };
   }
 
   if (rawRows.length > MAX_ROWS) {
@@ -158,12 +178,13 @@ function mappedContact(row, mapping) {
     lastName: get('lastName'),
     email: get('email'),
     company: get('company'),
+    designation: get('designation'),
     phone: get('phone'),
     country: get('country'),
     city: get('city'),
     category: get('category'),
     tags: get('tags'),
-    source: get('source') || 'spreadsheet import',
+    source: get('source') || 'contact file import',
     address: get('address'),
     customFields: get('customFields'),
     consentSource: get('consentSource'),
@@ -195,14 +216,19 @@ function addActivity(database, actorUserId, importedCount, filename) {
 export async function importContacts(database, actorUserId, input) {
   const parsed = await parseFile(input);
   if (!parsed.ok) return parsed;
-  const listId =
-    typeof input.listId === 'string' && input.listId ? input.listId : null;
+  const listIds = input.listIds ?? (input.listId ? [input.listId] : []);
   if (
-    listId &&
-    !database.prepare('SELECT 1 FROM contact_lists WHERE id = ?').get(listId)
+    !Array.isArray(listIds) ||
+    listIds.length > 200 ||
+    !listIds.every(
+      (listId) =>
+        typeof listId === 'string' &&
+        database.prepare('SELECT 1 FROM contact_lists WHERE id = ?').get(listId),
+    )
   ) {
-    return { ok: false, error: 'The destination list no longer exists.' };
+    return { ok: false, error: 'Choose existing destination contact lists.' };
   }
+  const uniqueListIds = [...new Set(listIds)];
 
   const mapping = input.mapping;
   if (
@@ -323,7 +349,7 @@ export async function importContacts(database, actorUserId, input) {
         tags: JSON.stringify(contact.tags),
         now,
       });
-      if (listId) addMember.run(listId, id, now);
+      for (const listId of uniqueListIds) addMember.run(listId, id, now);
     }
 
     report.imported = eligibleContacts.length;

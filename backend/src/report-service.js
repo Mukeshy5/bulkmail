@@ -31,7 +31,7 @@ function dateRange(input) {
 export function campaignMetrics(db, id) {
   const campaign = db
     .prepare(
-      'SELECT id, name, subject, status, started_at, completed_at, scheduled_at, timezone FROM campaigns WHERE id = ?',
+      'SELECT id, name, subject, status, started_at, completed_at, scheduled_at, timezone, delivery_config FROM campaigns WHERE id = ?',
     )
     .get(id);
   if (!campaign) return null;
@@ -51,6 +51,15 @@ export function campaignMetrics(db, id) {
     )
     .all(id);
   const states = Object.fromEntries(queue.map((row) => [row.state, row.count]));
+  const eventCounts = Object.fromEntries(
+    events.map((row) => [row.kind, row.unique_count]),
+  );
+  const tracking = JSON.parse(campaign.delivery_config || '{}');
+  const submitted = states.submitted || 0;
+  const rate = (enabled, kind) =>
+    enabled && submitted
+      ? Math.round(((eventCounts[kind] || 0) / submitted) * 1000) / 10
+      : null;
   const total =
     queue.reduce((sum, row) => sum + row.count, 0) ||
     (campaign.status === 'scheduled'
@@ -61,6 +70,13 @@ export function campaignMetrics(db, id) {
     audience: campaignAudience(db, id),
     states,
     events,
+    delivered: eventCounts.delivered || 0,
+    bounced: eventCounts.bounce || 0,
+    unsubscribed: eventCounts.unsubscribe || 0,
+    rates: {
+      open: rate(tracking.trackOpen, 'open'),
+      click: rate(tracking.trackClick, 'click'),
+    },
     logs,
     total,
     remaining:

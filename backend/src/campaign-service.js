@@ -106,22 +106,40 @@ function validateDraft(database, input) {
     return { ok: false, error: 'Select valid campaign settings.' };
   }
   const listIds = input.listIds ?? (recipientListId ? [recipientListId] : []);
+  const contactIds = input.contactIds ?? [];
   const segmentId = input.segmentId || null;
   const exclusions = input.exclusions ?? [];
   const previewText =
     typeof input.previewText === 'string' ? input.previewText.trim() : '';
   const customHtml =
     typeof input.customHtml === 'string' ? input.customHtml.trim() : '';
+  const existingList = database.prepare(
+    'SELECT 1 FROM contact_lists WHERE id = ?',
+  );
+  const existingContact = database.prepare(
+    'SELECT 1 FROM contacts WHERE id = ?',
+  );
   if (
     !Array.isArray(listIds) ||
     listIds.length > 200 ||
     !listIds.every(
       (id) =>
         typeof id === 'string' &&
-        database.prepare('SELECT 1 FROM contact_lists WHERE id = ?').get(id),
+        existingList.get(id),
     )
   ) {
     return { ok: false, error: 'Choose existing recipient lists.' };
+  }
+  if (
+    !Array.isArray(contactIds) ||
+    contactIds.length > 5000 ||
+    !contactIds.every(
+      (contactId) =>
+        typeof contactId === 'string' &&
+        existingContact.get(contactId),
+    )
+  ) {
+    return { ok: false, error: 'Choose up to 5,000 existing contacts.' };
   }
   if (
     segmentId &&
@@ -218,6 +236,7 @@ function validateDraft(database, input) {
       replyToEmail,
       recipientListId: listIds[0] ?? null,
       listIds: [...new Set(listIds)],
+      contactIds: [...new Set(contactIds)],
       segmentId,
       exclusions: JSON.stringify(exclusions),
       previewText,
@@ -283,6 +302,7 @@ export function createCampaignDraft(database, actorUserId, input) {
       )
       .run({ id, actorUserId, ...campaign, now });
     saveLists(database, id, campaign.listIds);
+    saveContacts(database, id, campaign.contactIds);
     recordActivity(
       database,
       actorUserId,
@@ -330,6 +350,7 @@ export function updateCampaignDraft(database, actorUserId, id, input) {
       .run({ id, ...campaign, now: new Date().toISOString() });
     if (!result.changes) return false;
     saveLists(database, id, campaign.listIds);
+    saveContacts(database, id, campaign.contactIds);
     recordActivity(
       database,
       actorUserId,
@@ -371,6 +392,14 @@ function saveLists(database, id, listIds) {
   database.prepare('DELETE FROM campaign_lists WHERE campaign_id = ?').run(id);
   const insert = database.prepare('INSERT INTO campaign_lists VALUES (?, ?)');
   for (const listId of listIds) insert.run(id, listId);
+}
+
+function saveContacts(database, id, contactIds) {
+  database.prepare('DELETE FROM campaign_contacts WHERE campaign_id = ?').run(id);
+  const insert = database.prepare(
+    'INSERT INTO campaign_contacts (campaign_id, contact_id) VALUES (?, ?)',
+  );
+  for (const contactId of contactIds) insert.run(id, contactId);
 }
 
 export function deleteCampaignDraft(database, actorUserId, id) {
