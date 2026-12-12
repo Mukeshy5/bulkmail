@@ -162,7 +162,9 @@ async function request(origin, name, input, token, registrationKey) {
         'Content-Type': 'application/json',
         'X-Bulk-Mail-Client': 'desktop-v1',
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
-        ...(registrationKey ? { 'X-Bulk-Mail-Registration': registrationKey } : {}),
+        ...(registrationKey
+          ? { 'X-Bulk-Mail-Registration': registrationKey }
+          : {}),
       },
       body: JSON.stringify({ input }),
       redirect: 'error',
@@ -254,7 +256,9 @@ export function registerDesktopBridge(getWindow) {
   handle('auth:needs-setup', () => call('auth:needs-setup'));
   handle('auth:register', async (input) => {
     const origin = endpoint();
-    const registrationKey = await readDesktopRegistrationKey(new URL(origin).port || 80);
+    const registrationKey = await readDesktopRegistrationKey(
+      new URL(origin).port || 80,
+    );
     return request(origin, 'auth:register', input, token, registrationKey);
   });
   handle('auth:login', async (input) => {
