@@ -1,14 +1,15 @@
 import express from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import {
   getUser,
-  needsSetup,
   newSession,
+  resetWithCode,
   revokeSession,
   sessionUser,
 } from './admin-service.js';
-import { loginUser, registerUser } from './auth-service.js';
+import { loginUser, needsSetup, registerUser } from './auth-service.js';
 import {
   bulkAssignTags,
   bulkAssignCategory,
@@ -54,9 +55,6 @@ import {
 import { notify } from './operations.js';
 import { registerWorkspaceRoutes } from './workspace-routes.js';
 
-const read = 'workspace.read';
-const edit = 'workspace.edit';
-const admin = 'workspace.admin';
 const authOperations = new Set([
   'auth:register',
   'auth:login',
@@ -90,6 +88,7 @@ export function createDesktopApp(
   {
     encrypt,
     decrypt,
+    registrationKey,
     isRestoring = () => false,
     restoreWithWorker = (run) => run(),
   },
@@ -102,17 +101,22 @@ export function createDesktopApp(
     next();
   });
   const operations = new Map();
-  const register = (name, permission, run) =>
-    operations.set(name, { permission, run });
+  const register = (name, run, requiresAdmin = true) =>
+    operations.set(name, { requiresAdmin, run });
+  const registerPublic = (name, run) => register(name, run, false);
 
-  register('auth:needs-setup', null, () => ({
+  registerPublic('auth:needs-setup', () => ({
     ok: true,
     needsSetup: needsSetup(db),
   }));
-  register('auth:register', null, (input) =>
-    registerUser(db, input, { setupOnly: true }),
-  );
-  register('auth:login', null, async (input, _user, token) => {
+  registerPublic('auth:register', (input, _user, _token, key) => {
+    const localRegistration =
+      registrationKey?.length === 43 &&
+      /^[a-zA-Z0-9_-]{43}$/.test(key ?? '') &&
+      timingSafeEqual(Buffer.from(key), Buffer.from(registrationKey));
+    return registerUser(db, input, { localRegistration });
+  });
+  registerPublic('auth:login', async (input, _user, token) => {
     const result = await loginUser(db, input);
     if (!result.ok) return result;
     const user = getUser(db, result.user.id);
@@ -124,49 +128,50 @@ export function createDesktopApp(
       token: newSession(db, user, input.remember === true),
     };
   });
-  register('auth:current-user', null, (_input, user) => ({ ok: true, user }));
-  register('auth:logout', null, (_input, _user, token) => {
+  registerPublic('auth:current-user', (_input, user) => ({ ok: true, user }));
+  registerPublic('auth:logout', (_input, _user, token) => {
     revokeSession(db, token);
     return { ok: true };
   });
+  registerPublic('workspace:resetPassword', (input) => resetWithCode(db, input));
 
-  register('contacts:dashboard', read, () => getDashboardSummary(db));
-  register('contacts:list', read, (input) => listContacts(db, input));
-  register('contacts:select-ids', read, (filters) =>
+  register('contacts:dashboard', () => getDashboardSummary(db));
+  register('contacts:list', (input) => listContacts(db, input));
+  register('contacts:select-ids', (filters) =>
     selectContactIds(db, filters),
   );
-  register('contacts:get', read, (id) => getContact(db, id));
-  register('contacts:create', edit, (input, user) =>
+  register('contacts:get', (id) => getContact(db, id));
+  register('contacts:create', (input, user) =>
     createContact(db, user.id, input),
   );
-  register('contacts:update', edit, ({ id, input }, user) =>
+  register('contacts:update', ({ id, input }, user) =>
     updateContact(db, user.id, id, input),
   );
-  register('contacts:delete', edit, (id, user) =>
+  register('contacts:delete', (id, user) =>
     deleteContact(db, user.id, id),
   );
-  register('contacts:bulk-delete', edit, (ids, user) =>
+  register('contacts:bulk-delete', (ids, user) =>
     bulkDeleteContacts(db, user.id, ids),
   );
-  register('contacts:bulk-tag', edit, ({ ids, tags }, user) =>
+  register('contacts:bulk-tag', ({ ids, tags }, user) =>
     bulkAssignTags(db, user.id, ids, tags),
   );
-  register('contacts:bulk-category', edit, ({ ids, category }, user) =>
+  register('contacts:bulk-category', ({ ids, category }, user) =>
     bulkAssignCategory(db, user.id, ids, category),
   );
-  register('contacts:bulk-status', edit, (input, user) =>
+  register('contacts:bulk-status', (input, user) =>
     updateContactStatuses(db, user.id, input),
   );
-  register('contacts:export', read, (input) =>
+  register('contacts:export', (input) =>
     exportContacts(db, input?.filters || input, input?.format || 'csv'),
   );
-  register('contacts:preview-import', read, (input) => {
+  register('contacts:preview-import', (input) => {
     const file = uploadedFile(input);
     return file
       ? previewContactImport(file)
       : failed('Choose a valid CSV, XLSX, or TXT file up to 10 MB.');
   });
-  register('contacts:import', edit, async (input, user) => {
+  register('contacts:import', async (input, user) => {
     const file = uploadedFile(input);
     if (!file)
       return failed('Choose a valid CSV, XLSX, or TXT file up to 10 MB.');
@@ -175,45 +180,44 @@ export function createDesktopApp(
     return result;
   });
 
-  register('contact-lists:list', read, (search) =>
+  register('contact-lists:list', (search) =>
     listContactLists(db, search),
   );
-  register('contact-lists:create', edit, (input, user) =>
+  register('contact-lists:create', (input, user) =>
     createContactList(db, user.id, input),
   );
-  register('contact-lists:update', edit, ({ id, input }, user) =>
+  register('contact-lists:update', ({ id, input }, user) =>
     updateContactList(db, user.id, id, input),
   );
-  register('contact-lists:delete', edit, (id, user) =>
+  register('contact-lists:delete', (id, user) =>
     deleteContactList(db, user.id, id),
   );
-  register('contact-lists:get-members', read, (id) =>
+  register('contact-lists:get-members', (id) =>
     getContactListMembers(db, id),
   );
   register(
     'contact-lists:replace-members',
-    edit,
     ({ listId, contactIds }, user) =>
       replaceContactListMembers(db, user.id, listId, contactIds),
   );
-  register('contact-lists:transfer', edit, (input, user) =>
+  register('contact-lists:transfer', (input, user) =>
     transferContacts(db, user.id, input),
   );
 
-  register('smtp-accounts:list', read, () => listSmtpAccounts(db));
-  register('smtp-accounts:create', admin, (input, user) =>
+  register('smtp-accounts:list', () => listSmtpAccounts(db));
+  register('smtp-accounts:create', (input, user) =>
     createSmtpAccount(db, user.id, input, encrypt),
   );
-  register('smtp-accounts:update', admin, ({ id, input }, user) =>
+  register('smtp-accounts:update', ({ id, input }, user) =>
     updateSmtpAccount(db, user.id, id, input, encrypt),
   );
-  register('smtp-accounts:delete', admin, (id, user) =>
+  register('smtp-accounts:delete', (id, user) =>
     deleteSmtpAccount(db, user.id, id),
   );
-  register('smtp-accounts:set-default', admin, (id, user) =>
+  register('smtp-accounts:set-default', (id, user) =>
     setDefaultSmtpAccount(db, user.id, id),
   );
-  register('smtp-accounts:test', admin, async (id, user) => {
+  register('smtp-accounts:test', async (id, user) => {
     try {
       const result = await testSmtpAccount(db, user.id, id, {
         decryptSecret: decrypt,
@@ -230,18 +234,18 @@ export function createDesktopApp(
 
   registerTemplateStudio(register, db, decrypt);
 
-  register('campaigns:list', read, (search) => listCampaigns(db, search));
-  register('campaigns:get', read, (id) => getCampaign(db, id));
-  register('campaigns:create', edit, (input, user) =>
+  register('campaigns:list', (search) => listCampaigns(db, search));
+  register('campaigns:get', (id) => getCampaign(db, id));
+  register('campaigns:create', (input, user) =>
     createCampaignDraft(db, user.id, input),
   );
-  register('campaigns:update', edit, ({ id, input }, user) =>
+  register('campaigns:update', ({ id, input }, user) =>
     updateCampaignDraft(db, user.id, id, input),
   );
-  register('campaigns:duplicate', edit, (id, user) =>
+  register('campaigns:duplicate', (id, user) =>
     duplicateCampaignDraft(db, user.id, id),
   );
-  register('campaigns:delete', edit, (id, user) =>
+  register('campaigns:delete', (id, user) =>
     deleteCampaignDraft(db, user.id, id),
   );
 
@@ -290,18 +294,10 @@ export function createDesktopApp(
           );
       const token = bearer.exec(request.get('Authorization') || '')?.[1];
       const user = sessionUser(db, token);
-      if (operation.permission && !user)
+      if (operation.requiresAdmin && !user)
         return response
           .status(401)
-          .json(failed('Sign in before using the workspace.'));
-      if (
-        operation.permission &&
-        !user.permissions.includes(operation.permission)
-      ) {
-        return response
-          .status(403)
-          .json(failed('Your role does not have permission for this action.'));
-      }
+          .json(failed('Sign in with an admin account to use the workspace.'));
       response.locals.operation = operation;
       response.locals.token = token;
       response.locals.user = user;
@@ -326,7 +322,12 @@ export function createDesktopApp(
             failed('The backend is restoring a backup. Try again shortly.'),
           );
       return response.json(
-        await operation.run(request.body?.input, user, token),
+        await operation.run(
+          request.body?.input,
+          user,
+          token,
+          request.get('X-Bulk-Mail-Registration'),
+        ),
       );
     },
   );

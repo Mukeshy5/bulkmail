@@ -38,10 +38,7 @@ import {
   deleteUser,
   listLoginHistory,
   createRecoveryCode,
-  resetWithCode,
   changePassword,
-  rolePermissions,
-  saveRolePermissions,
 } from './admin-service.js';
 import {
   backupHistory,
@@ -59,14 +56,9 @@ export function registerWorkspaceRoutes(
   register,
   { db, decrypt, restoreWithWorker },
 ) {
-  const handle = (name, permission, action) =>
-    register('workspace:' + name, permission, action);
-  const read = 'workspace.read';
-  const edit = 'workspace.edit';
-  const send = 'campaign.send';
-  const admin = 'workspace.admin';
-  handle('segments', read, () => ({ ok: true, segments: listSegments(db) }));
-  handle('saveSegment', edit, (input, user) =>
+  const handle = (name, action) => register('workspace:' + name, action);
+  handle('segments', () => ({ ok: true, segments: listSegments(db) }));
+  handle('saveSegment', (input, user) =>
     db
       .transaction(() => {
         const result = saveSegment(db, input);
@@ -83,7 +75,7 @@ export function registerWorkspaceRoutes(
       })
       .immediate(),
   );
-  handle('deleteSegment', edit, (id, user) =>
+  handle('deleteSegment', (id, user) =>
     db
       .transaction(() => {
         const result = deleteSegment(db, id);
@@ -100,12 +92,12 @@ export function registerWorkspaceRoutes(
       })
       .immediate(),
   );
-  handle('segmentCount', read, (id) => ({
+  handle('segmentCount', (id) => ({
     ok: true,
     count: resolveAudience(db, { segmentId: id }).length,
   }));
-  handle('review', read, (id) => reviewCampaign(db, id));
-  handle('sendTest', send, (id, user) => {
+  handle('review', (id) => reviewCampaign(db, id));
+  handle('sendTest', (id, user) => {
     const since = new Date(Date.now() - 60000).toISOString();
     if (
       db
@@ -126,24 +118,24 @@ export function registerWorkspaceRoutes(
     );
     return sendCampaignTest(db, id, user.email, { decrypt });
   });
-  handle('plan', send, (input, user) =>
+  handle('plan', (input, user) =>
     planCampaign(db, user.id, input.id, input),
   );
-  handle('control', send, (input, user) =>
+  handle('control', (input, user) =>
     controlCampaign(db, user.id, input.id, input.action),
   );
-  handle('metrics', read, (id) => ({
+  handle('metrics', (id) => ({
     ok: true,
     data: campaignMetrics(db, id),
   }));
-  handle('analytics', read, (input) => analytics(db, input));
-  handle('report', read, (input) => report(db, input));
-  handle('exportReport', read, (input) => exportReport(db, input));
-  handle('suppressions', read, () => ({
+  handle('analytics', (input) => analytics(db, input));
+  handle('report', (input) => report(db, input));
+  handle('exportReport', (input) => exportReport(db, input));
+  handle('suppressions', () => ({
     ok: true,
     rows: listSuppressions(db),
   }));
-  handle('suppress', edit, (input, user) => {
+  handle('suppress', (input, user) => {
     const email =
       typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
     const reason = input?.reason;
@@ -169,47 +161,44 @@ export function registerWorkspaceRoutes(
     }).immediate();
     return { ok: true };
   });
-  handle('forms', read, () => ({ ok: true, forms: listForms(db) }));
-  handle('saveForm', edit, (input, user) => saveForm(db, user.id, input));
-  handle('deleteForm', edit, (id, user) => deleteForm(db, user.id, id));
-  handle('activity', admin, () => ({ ok: true, rows: listActivity(db) }));
-  handle('notifications', read, (_input, user) => ({
+  handle('forms', () => ({ ok: true, forms: listForms(db) }));
+  handle('saveForm', (input, user) => saveForm(db, user.id, input));
+  handle('deleteForm', (id, user) => deleteForm(db, user.id, id));
+  handle('activity', () => ({ ok: true, rows: listActivity(db) }));
+  handle('notifications', (_input, user) => ({
     ok: true,
     rows: listNotifications(db, user.id),
   }));
-  handle('readNotification', read, (id, user) =>
+  handle('readNotification', (id, user) =>
     readNotification(db, user.id, id),
   );
-  handle('users', admin, () => ({
-    ok: true,
-    users: listUsers(db),
-    logins: listLoginHistory(db),
-    permissions: rolePermissions(db),
-  }));
-  handle('savePermissions', admin, (input, user) =>
-    saveRolePermissions(db, user, input),
-  );
-  handle('saveUser', admin, (input, user) => saveUser(db, user, input));
-  handle('deleteUser', admin, (id, user) => deleteUser(db, user, id));
-  handle('newRecoveryCode', read, (_input, user) =>
+  handle('users', (input) => {
+    const includeAll = input?.scope === 'all';
+    const users = listUsers(db, { includeAll });
+    return includeAll
+      ? { ok: true, users }
+      : { ok: true, users, logins: listLoginHistory(db) };
+  });
+  handle('saveUser', (input, user) => saveUser(db, user, input));
+  handle('deleteUser', (id, user) => deleteUser(db, user, id));
+  handle('newRecoveryCode', (_input, user) =>
     createRecoveryCode(db, user),
   );
-  handle('resetPassword', null, (input) => resetWithCode(db, input));
-  handle('changePassword', read, (input, user) =>
+  handle('changePassword', (input, user) =>
     changePassword(db, user, input),
   );
-  handle('preferences', read, () => ({ ok: true, theme: settings(db).theme }));
-  handle('theme', read, (input) => {
+  handle('preferences', () => ({ ok: true, theme: settings(db).theme }));
+  handle('theme', (input) => {
     setSetting(db, 'theme', input === 'dark' ? 'dark' : 'light');
     return { ok: true };
   });
-  handle('settings', admin, () => ({
+  handle('settings', () => ({
     ok: true,
     settings: settings(db),
     path: db.name,
     backups: backupHistory(db),
   }));
-  handle('saveSettings', admin, (input, user) => {
+  handle('saveSettings', (input, user) => {
     const result = saveSettings(db, input);
     if (!result.ok) return result;
     if (!settings(db).publicInstance)
@@ -224,7 +213,7 @@ export function registerWorkspaceRoutes(
     );
     return result;
   });
-  handle('checkPublic', admin, async () => {
+  handle('checkPublic', async () => {
     const { publicUrl, publicInstance } = settings(db);
     if (!publicUrl || !publicInstance)
       return failed('Save the public HTTPS URL first.');
@@ -242,7 +231,7 @@ export function registerWorkspaceRoutes(
       'The public service did not respond with this workspace’s identifier.',
     );
   });
-  handle('desktopNotifications', read, (input) => {
+  handle('desktopNotifications', (input) => {
     const since =
       typeof input === 'string' &&
       /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input)
@@ -258,7 +247,7 @@ export function registerWorkspaceRoutes(
       : [];
     return { ok: true, enabled, rows };
   });
-  handle('chooseBackupFolder', admin, async (folder) => {
+  handle('chooseBackupFolder', async (folder) => {
     if (
       typeof folder !== 'string' ||
       !path.isAbsolute(folder) ||
@@ -269,7 +258,7 @@ export function registerWorkspaceRoutes(
     setSetting(db, 'backupFolder', folder);
     return { ok: true };
   });
-  handle('backup', admin, async (filename) => {
+  handle('backup', async (filename) => {
     if (!isDatabasePath(filename))
       return failed('Choose a SQLite backup file.');
     const [destination, original] = await Promise.all([
@@ -288,14 +277,12 @@ export function registerWorkspaceRoutes(
     }
     return createBackup(db, filename);
   });
-  handle('restore', admin, async (filename, user) => {
-    if (user.role !== 'super_admin')
-      return failed('Only the Super Admin can restore the database.');
+  handle('restore', async (filename) => {
     if (!isDatabasePath(filename))
       return failed('Choose a SQLite backup file.');
     return restoreWithWorker(() => restoreBackup(db, filename));
   });
-  handle('exportTemplate', read, async (id) => {
+  handle('exportTemplate', async (id) => {
     const template = db
       .prepare('SELECT name, html_body FROM email_templates WHERE id = ?')
       .get(id);
@@ -317,7 +304,7 @@ export function registerWorkspaceRoutes(
       },
     };
   });
-  handle('openForm', read, (id) => {
+  handle('openForm', (id) => {
     const form = listForms(db).find(
       (item) => item.id === id && item.published && item.url,
     );

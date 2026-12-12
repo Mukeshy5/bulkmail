@@ -29,46 +29,44 @@ import {
 
 const problem = (error) => ({ ok: false, error });
 export function registerTemplateStudio(register, db, decrypt) {
-  const read = 'workspace.read';
-  const edit = 'workspace.edit';
-  register('email-templates:list', read, (_input, user) =>
+  register('email-templates:list', (_input, user) =>
     listEmailTemplates(db, user.id),
   );
-  register('email-templates:get', read, (id) => getEmailTemplate(db, id));
-  register('email-templates:favorite', read, (input, user) =>
+  register('email-templates:get', (id) => getEmailTemplate(db, id));
+  register('email-templates:favorite', (input, user) =>
     setTemplateFavorite(db, user.id, input),
   );
-  register('email-templates:create', edit, async (input, user) => {
+  register('email-templates:create', async (input, user) => {
     const prepared = await prepareTemplateInput(input);
     return prepared.ok
       ? createEmailTemplate(db, user.id, prepared.input)
       : prepared;
   });
-  register('email-templates:update', edit, async ({ id, input }, user) => {
+  register('email-templates:update', async ({ id, input }, user) => {
     const prepared = await prepareTemplateInput(input);
     return prepared.ok
       ? updateEmailTemplate(db, user.id, id, prepared.input)
       : prepared;
   });
-  register('email-templates:duplicate', edit, (id, user) =>
+  register('email-templates:duplicate', (id, user) =>
     duplicateEmailTemplate(db, user.id, id),
   );
-  register('email-templates:delete', edit, (id, user) =>
+  register('email-templates:delete', (id, user) =>
     deleteEmailTemplate(db, user.id, id),
   );
-  register('email-templates:versions', read, (id) => templateVersions(db, id));
-  register('email-templates:restore-version', edit, (input, user) =>
+  register('email-templates:versions', (id) => templateVersions(db, id));
+  register('email-templates:restore-version', (input, user) =>
     restoreTemplateVersion(db, user.id, input),
   );
-  register('email-templates:render', read, (input) =>
+  register('email-templates:render', (input) =>
     renderDesign(input?.design, input?.designSettings),
   );
-  register('email-templates:link', read, (input) => ({
+  register('email-templates:link', (input) => ({
     ok: true,
     url: blockLink(input || {}),
   }));
-  register('email-templates:inspect', read, (input) => inspectEmail(db, input));
-  register('email-templates:portable', read, async (input) => {
+  register('email-templates:inspect', (input) => inspectEmail(db, input));
+  register('email-templates:portable', async (input) => {
     if (
       typeof input?.html !== 'string' ||
       Buffer.byteLength(input.html) > 500 * 1024
@@ -89,7 +87,7 @@ export function registerTemplateStudio(register, db, decrypt) {
       );
     }
   });
-  register('email-templates:export-html', read, async (input) => {
+  register('email-templates:export-html', async (input) => {
     if (
       typeof input?.html !== 'string' ||
       Buffer.byteLength(input.html) > 500 * 1024
@@ -111,7 +109,7 @@ export function registerTemplateStudio(register, db, decrypt) {
       );
     }
   });
-  register('email-templates:test', 'campaign.send', async (input, user) => {
+  register('email-templates:test', async (input, user) => {
     const cutoff = new Date(Date.now() - 60000).toISOString();
     if (
       db
@@ -132,9 +130,9 @@ export function registerTemplateStudio(register, db, decrypt) {
     );
     return sendTemplateTest(db, input, { decrypt });
   });
-  register('email-media:list', read, (search) => listMedia(db, search));
-  register('email-media:get', read, (id) => mediaImage(db, id));
-  register('email-media:upload', edit, (input) => uploadMedia(db, input));
-  register('email-media:crop', edit, (input) => cropMedia(db, input));
-  register('email-media:delete', edit, (id) => archiveMedia(db, id));
+  register('email-media:list', (search) => listMedia(db, search));
+  register('email-media:get', (id) => mediaImage(db, id));
+  register('email-media:upload', (input) => uploadMedia(db, input));
+  register('email-media:crop', (input) => cropMedia(db, input));
+  register('email-media:delete', (id) => archiveMedia(db, id));
 }

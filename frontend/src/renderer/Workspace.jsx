@@ -21,6 +21,7 @@ import {
   Settings2,
   ShieldBan,
   Sun,
+  UserRound,
   Users as UsersIcon,
   WandSparkles,
   Waypoints,
@@ -32,7 +33,13 @@ import Campaigns from './Campaigns.jsx';
 import SmtpAccounts from './SmtpAccounts.jsx';
 import Analytics, { Reports } from './Analytics.jsx';
 import { Segments, SignupForms, Suppression } from './AudiencePages.jsx';
-import { Activity, Notifications, Settings, Users } from './AdminPages.jsx';
+import {
+  Activity,
+  Admins,
+  Notifications,
+  Settings,
+  UserDirectory,
+} from './AdminPages.jsx';
 import { Modal, RenderErrorBoundary, useToast } from './ui.jsx';
 import { Action, call, useQuery } from './workspace-ui.jsx';
 
@@ -76,8 +83,9 @@ const groups = [
     'Administration',
     [
       ['notifications', 'Notifications', Bell],
-      ['activity', 'Activity logs', ActivityIcon, true],
-      ['users', 'Users', UsersIcon, true],
+      ['activity', 'Activity logs', ActivityIcon],
+      ['user-directory', 'User', UserRound],
+      ['users', 'Admins', UsersIcon],
       ['settings', 'Settings', Settings2],
     ],
   ],
@@ -92,12 +100,7 @@ export default function Workspace({ user, onSignOut }) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const toast = useToast();
-  const admin = user.permissions.includes('workspace.admin');
-  const canSend = user.permissions.includes('campaign.send');
-  const canEdit = user.permissions.includes('workspace.edit');
-  const nav = groups
-    .flatMap((entry) => entry[1])
-    .filter((entry) => !entry[3] || admin);
+  const nav = groups.flatMap((entry) => entry[1]);
   const notificationQuery = useQuery('notifications', undefined, page, 20000);
   const unread =
     notificationQuery.data?.rows.filter((row) => !row.read).length || 0;
@@ -163,19 +166,17 @@ export default function Workspace({ user, onSignOut }) {
           {groups.map(([name, links]) => (
             <section key={name}>
               <h2>{name}</h2>
-              {links
-                .filter((entry) => !entry[3] || admin)
-                .map(([id, label, Icon]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={page === id ? 'page' : undefined}
-                    onClick={() => navigate(id)}
-                  >
-                    <Icon size={18} />
-                    {label}
-                  </button>
-                ))}
+              {links.map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={page === id ? 'page' : undefined}
+                  onClick={() => navigate(id)}
+                >
+                  <Icon size={18} />
+                  {label}
+                </button>
+              ))}
             </section>
           ))}
         </nav>
@@ -187,7 +188,7 @@ export default function Workspace({ user, onSignOut }) {
           <span>{user.fullName.slice(0, 1).toUpperCase()}</span>
           <div>
             {user.fullName}
-            <small>{user.role.replaceAll('_', ' ')}</small>
+            <small>Admin</small>
           </div>
         </button>
       </aside>
@@ -247,31 +248,24 @@ export default function Workspace({ user, onSignOut }) {
         <main className="studio-main" key={key}>
           <RenderErrorBoundary>
             {page === 'dashboard' && (
-              <Analytics
-                overview
-                user={user}
-                navigate={navigate}
-                canEdit={canEdit}
-              />
+              <Analytics overview user={user} navigate={navigate} canEdit />
             )}
-            {page === 'contacts' && (
-              <Contacts canEdit={canEdit} initialAction={action} />
-            )}
+            {page === 'contacts' && <Contacts canEdit initialAction={action} />}
             {page === 'lists' && (
               <ContactLists
-                canEdit={canEdit}
+                canEdit
                 initialAction={action}
                 navigate={navigate}
               />
             )}
-            {page === 'segments' && <Segments canEdit={canEdit} />}
+            {page === 'segments' && <Segments canEdit />}
             {page === 'templates' && (
               <Suspense
                 fallback={<p className="studio-empty">Loading templates…</p>}
               >
                 <EmailTemplates
-                  canEdit={canEdit}
-                  canSend={canSend}
+                  canEdit
+                  canSend
                   userEmail={user.email}
                   navigate={navigate}
                 />
@@ -285,37 +279,36 @@ export default function Workspace({ user, onSignOut }) {
               >
                 <EmailBuilder
                   id={action}
-                  canEdit={canEdit}
-                  canSend={canSend}
+                  canEdit
+                  canSend
                   userEmail={user.email}
                   navigate={navigate}
                 />
               </Suspense>
             )}
-            {page === 'forms' && <SignupForms canEdit={canEdit} />}
+            {page === 'forms' && <SignupForms canEdit />}
             {['campaigns', 'schedule'].includes(page) && (
               <Campaigns
-                canEdit={canEdit}
-                canSend={canSend}
+                canEdit
+                canSend
                 initialAction={action}
                 calendar={page === 'schedule'}
                 navigate={navigate}
               />
             )}
-            {page === 'smtp' && <SmtpAccounts canManage={admin} />}
+            {page === 'smtp' && <SmtpAccounts canManage />}
             {page === 'analytics' && <Analytics navigate={navigate} />}
             {page === 'reports' && <Reports />}
             {['queue', 'unsubscribes', 'bounces', 'complaints'].includes(
               page,
             ) && <Reports locked defaultType={page} />}
-            {page === 'suppression' && <Suppression canEdit={canEdit} />}
+            {page === 'suppression' && <Suppression canEdit />}
             {page === 'notifications' && <Notifications />}
-            {page === 'activity' && admin && <Activity />}
-            {page === 'users' && admin && <Users user={user} />}
+            {page === 'activity' && <Activity />}
+            {page === 'user-directory' && <UserDirectory />}
+            {page === 'users' && <Admins user={user} />}
             {page === 'settings' && (
               <Settings
-                admin={admin}
-                user={user}
                 onSignOut={onSignOut}
                 theme={theme}
                 toggleTheme={toggleTheme}

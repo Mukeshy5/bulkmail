@@ -40,33 +40,25 @@ test('registration stores a bcrypt hash and grants first-user admin access', asy
   assert.notEqual(storedUser.password_hash, 'Strong!Password42');
 });
 
-test('registration prevents duplicate accounts and limits later self-registration', async () => {
+test('concurrent setup requests can create only one admin', async () => {
   const database = createTestDatabase();
-  const firstUser = await registerUser(database, {
+  const firstUser = registerUser(database, {
     fullName: 'Admin User',
     username: 'admin',
     email: 'admin@example.com',
     password: 'Strong!Password42',
   });
-  const secondUser = await registerUser(database, {
+  const secondUser = registerUser(database, {
     fullName: 'Second User',
     username: 'second',
     email: 'second@example.com',
     password: 'Another!Password42',
   });
-  const duplicate = await registerUser(database, {
-    fullName: 'Duplicate User',
-    username: 'admin',
-    email: 'different@example.com',
-    password: 'Another!Password42',
-  });
-
-  assert.equal(firstUser.user.role, 'super_admin');
-  assert.equal(secondUser.user.role, 'viewer');
-  assert.deepEqual(duplicate, {
-    ok: false,
-    error: 'That username or email is already registered.',
-  });
+  const results = await Promise.all([firstUser, secondUser]);
+  assert.equal(results.filter((result) => result.ok).length, 1);
+  assert.equal(results.find((result) => result.ok).user.role, 'super_admin');
+  assert.match(results.find((result) => !result.ok).error, /setup is complete/);
+  assert.equal(database.prepare('SELECT COUNT(*) FROM users').pluck().get(), 1);
 });
 
 test('login accepts the correct password and rejects invalid credentials', async () => {

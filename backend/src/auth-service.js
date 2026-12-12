@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
+import { recordActivity } from './operations.js';
 
 const HASH_ROUNDS = 12;
 const MAX_FAILED_LOGINS = 5;
@@ -7,15 +8,49 @@ const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 
 const genericLoginError = 'Username or password is incorrect.';
 
+export function isValidUserEmail(email) {
+  return (
+    email.length <= 254 && /^[^\s@<>,";]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)
+  );
+}
+
+export function normalizeUserPhone(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') return null;
+  const phone = value.trim();
+  if (!phone) return '';
+  const digitCount = phone.replace(/\D/g, '').length;
+  if (
+    phone.length > 32 ||
+    !/^\+?[0-9(). -]+$/.test(phone) ||
+    digitCount < 7 ||
+    digitCount > 15
+  ) return null;
+  return phone;
+}
+
+export function newPasswordError(password, confirmation) {
+  if (confirmation !== undefined && confirmation !== password) {
+    return 'Passwords do not match.';
+  }
+  if (typeof password !== 'string' || !password.length) return 'Enter a password.';
+  if (Buffer.byteLength(password) > 72) return 'Use a password up to 72 UTF-8 bytes.';
+  return '';
+}
+
 function safeUser(user) {
   return {
     id: user.id,
     fullName: user.full_name,
     username: user.username,
     email: user.email,
+    phone: user.phone,
     role: user.role,
   };
 }
+
+export const needsSetup = (db) =>
+  !db.prepare("SELECT 1 FROM users WHERE role = 'super_admin' LIMIT 1").get();
 
 function recordFailedLogin(database, userId) {
   return database
@@ -89,6 +124,7 @@ function validateRegistration(input) {
       : '';
   const email =
     typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+  const phone = normalizeUserPhone(input.phone);
   const password = typeof input.password === 'string' ? input.password : '';
 
   if (fullName.length < 2 || fullName.length > 100) {
@@ -100,61 +136,42 @@ function validateRegistration(input) {
         'Username must be 3–30 characters using letters, numbers, dots, _ or -.',
     };
   }
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+  if (!isValidUserEmail(email)) {
     return { error: 'Enter a valid email address.' };
   }
-  if (
-    password.length < 12 ||
-    Buffer.byteLength(password) > 72 ||
-    !/[a-z]/.test(password) ||
-    !/[A-Z]/.test(password) ||
-    !/[0-9]/.test(password) ||
-    !/[^A-Za-z0-9]/.test(password)
-  ) {
-    return {
-      error:
-        'Password must be 12–72 UTF-8 bytes and include uppercase, lowercase, a number, and a symbol.',
-    };
+  if (phone === null || phone === '') {
+    return { error: 'Enter a valid contact number with 7–15 digits.' };
   }
+  const passwordError = newPasswordError(password, input.confirmPassword);
+  if (passwordError) return { error: passwordError };
 
-  return { fullName, username, email, password };
+  return { fullName, username, email, phone: phone ?? '', password };
 }
 
-export async function registerUser(
-  database,
-  input,
-  { setupOnly = false } = {},
-) {
+export async function registerUser(database, input, { localRegistration = false } = {}) {
+  const setupComplete = {
+    ok: false,
+    setupComplete: true,
+    error: 'Workspace setup is complete. Run the desktop app and backend under the same operating system account to create another admin.',
+  };
+  if (!localRegistration && !needsSetup(database)) return setupComplete;
   const details = validateRegistration(input);
   if (details.error) {
     return { ok: false, error: details.error };
   }
 
-  const existingUser = database
-    .prepare('SELECT id FROM users WHERE username = ? OR email = ?')
-    .get(details.username, details.email);
-  if (existingUser) {
-    return {
-      ok: false,
-      error: 'That username or email is already registered.',
-    };
-  }
-
   const passwordHash = await bcrypt.hash(details.password, HASH_ROUNDS);
   const now = new Date().toISOString();
   const createUser = database.transaction(() => {
-    const userCount = database
-      .prepare('SELECT COUNT(*) AS count FROM users')
-      .get().count;
-    if (setupOnly && userCount !== 0) return null;
-    const role = userCount === 0 ? 'super_admin' : 'viewer';
+    if (!localRegistration && !needsSetup(database)) return setupComplete;
     const user = {
       id: randomUUID(),
       full_name: details.fullName,
       username: details.username,
       email: details.email,
+      phone: details.phone,
       password_hash: passwordHash,
-      role,
+      role: 'super_admin',
       created_at: now,
       updated_at: now,
     };
@@ -162,24 +179,21 @@ export async function registerUser(
     database
       .prepare(
         `INSERT INTO users (
-          id, full_name, username, email, password_hash, role, created_at, updated_at
+          id, full_name, username, email, phone, password_hash, role, created_at, updated_at
         ) VALUES (
-          @id, @full_name, @username, @email, @password_hash, @role, @created_at, @updated_at
+          @id, @full_name, @username, @email, @phone, @password_hash, @role, @created_at, @updated_at
         )`,
       )
       .run(user);
 
-    return safeUser(user);
+    if (localRegistration) {
+      recordActivity(database, null, 'user.created', 'user', user.id, 'Admin account created from the local desktop.');
+    }
+    return { ok: true, user: safeUser(user) };
   });
 
   try {
-    const user = createUser.immediate();
-    return user
-      ? { ok: true, user }
-      : {
-          ok: false,
-          error: 'The workspace administrator creates additional accounts.',
-        };
+    return createUser.immediate();
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
       return {
@@ -209,7 +223,7 @@ export async function loginUser(database, input) {
   }
 
   const user = database
-    .prepare('SELECT * FROM users WHERE username = ? OR email = ?')
+    .prepare("SELECT * FROM users WHERE role = 'super_admin' AND (username = ? OR email = ?)")
     .get(username, username);
   if (!user || !user.is_active) {
     return { ok: false, error: genericLoginError };
@@ -252,7 +266,7 @@ export async function loginUser(database, input) {
 
   const current = database
     .prepare(
-      'SELECT * FROM users WHERE id = ? AND is_active = 1 AND password_hash = ?',
+      "SELECT * FROM users WHERE id = ? AND role = 'super_admin' AND is_active = 1 AND password_hash = ?",
     )
     .get(user.id, user.password_hash);
   if (!current) return { ok: false, error: genericLoginError };

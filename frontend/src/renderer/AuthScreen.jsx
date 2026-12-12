@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight, Eye, EyeOff, Mail, ShieldCheck } from 'lucide-react';
+import AdminAccountForm from './AdminAccountForm.jsx';
 
 const blank = {
-  fullName: '',
   username: '',
-  email: '',
   password: '',
   confirm: '',
   code: '',
@@ -12,69 +11,85 @@ const blank = {
 };
 
 export default function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState(null);
+  const [mode, setMode] = useState('login');
   const [form, setForm] = useState(blank);
   const [visible, setVisible] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let active = true;
-    window.bulkMail.auth
-      .needsSetup()
-      .then((result) => {
-        if (active) setMode(result.needsSetup ? 'setup' : 'login');
-      })
-      .catch((cause) => {
-        if (active) setError(cause.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
-  const setup = mode === 'setup';
+  const creating = mode === 'create';
   const reset = mode === 'reset';
-  const title = setup
-    ? 'Set up your workspace'
+  const title = creating
+    ? 'Create admin account'
     : reset
       ? 'Reset your password'
-      : 'Sign in';
+      : 'Admin sign in';
+  const description = creating
+    ? 'Enter the details for your new admin account.'
+    : reset
+      ? 'Use a recovery code from your account settings or contact your workspace administrator.'
+      : 'Enter your admin credentials.';
   const text = (name) => ({
     value: form[name],
     onChange: (e) => setForm({ ...form, [name]: e.target.value }),
   });
 
-  async function submit(e) {
-    e.preventDefault();
+  function changeMode(nextMode, nextForm = blank) {
+    setMode(nextMode);
+    setForm(nextForm);
+    setVisible(false);
     setError('');
     setMessage('');
-    if (mode !== 'login' && form.confirm !== form.password) {
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    setMessage('');
+    if (reset && form.confirm !== form.password) {
       setError('Passwords do not match.');
       return;
     }
     setBusy(true);
     try {
-      const result = await (setup
-        ? window.bulkMail.auth.register(form)
-        : reset
-          ? window.bulkMail.workspace.resetPassword({
-              code: form.code,
-              password: form.password,
-            })
-          : window.bulkMail.auth.login(form));
+      const result = await (reset
+        ? window.bulkMail.workspace.resetPassword({
+            code: form.code,
+            password: form.password,
+          })
+        : window.bulkMail.auth.login(form));
       if (!result.ok) throw new Error(result.error);
-      if (mode === 'login') {
+      if (!reset) {
+        if (!result.user.permissions?.includes('workspace.admin')) {
+          await window.bulkMail.auth.logout();
+          throw new Error('Sign in with an admin account.');
+        }
         onAuthenticated(result.user);
         return;
       }
-      setForm({ ...blank, username: setup ? form.username : '' });
-      setMode('login');
-      setMessage(
-        setup
-          ? 'Super Admin account created. Sign in to continue.'
-          : 'Password reset. Sign in with your new password.',
-      );
+      changeMode('login');
+      setMessage('Password reset. Sign in with your new password.');
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAccount(details) {
+    if (busy) return;
+    setError('');
+    setBusy(true);
+    try {
+      const result = await window.bulkMail.auth.register(details);
+      if (!result.ok) throw new Error(result.error);
+      changeMode('login', {
+        ...blank,
+        username: details.username.trim().toLowerCase(),
+      });
+      setMessage('Admin account created. Sign in to continue.');
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -103,165 +118,121 @@ export default function AuthScreen({ onAuthenticated }) {
           <ShieldCheck size={18} /> Local workspace · SQLite
         </div>
       </aside>
-      <section className="auth-content">
+      <section
+        className={
+          creating ? 'auth-content auth-create-content' : 'auth-content'
+        }
+      >
         <div className="auth-brand auth-small-brand">
           <Mail size={23} /> Bulk Mail Sender Pro
         </div>
-        {!mode ? (
-          <p role="status">{error || 'Checking workspace setup…'}</p>
+        <h2>{title}</h2>
+        {description && <p>{description}</p>}
+        {creating ? (
+          <AdminAccountForm
+            busy={busy}
+            error={error}
+            onCancel={() => changeMode('login')}
+            onSave={saveAccount}
+          />
         ) : (
-          <>
-            <h2>{title}</h2>
-            <p>
-              {setup
-                ? 'Create the first Super Admin account for this workspace.'
-                : reset
-                  ? 'Use a recovery code from your account settings or contact your workspace administrator.'
-                  : 'Enter your workspace credentials.'}
-            </p>
-            <form className="auth-form" onSubmit={submit}>
-              {setup && (
-                <label>
-                  Full name
-                  <input
-                    {...text('fullName')}
-                    required
-                    minLength={2}
-                    maxLength={100}
-                    autoComplete="name"
-                  />
-                </label>
-              )}
-              {!reset && (
-                <label>
-                  {setup ? 'Username' : 'Username or email'}
-                  <input
-                    {...text('username')}
-                    required
-                    maxLength={setup ? 30 : 254}
-                    minLength={setup ? 3 : 1}
-                    autoComplete="username"
-                  />
-                </label>
-              )}
-              {setup && (
-                <label>
-                  Email address
-                  <input
-                    {...text('email')}
-                    type="email"
-                    required
-                    maxLength={254}
-                    autoComplete="email"
-                  />
-                </label>
-              )}
-              {reset && (
-                <label>
-                  Recovery code
-                  <input
-                    {...text('code')}
-                    required
-                    minLength={32}
-                    maxLength={32}
-                    autoComplete="off"
-                  />
-                </label>
-              )}
+          <form className="auth-form" onSubmit={submit}>
+            {reset ? (
               <label>
-                {reset ? 'New password' : 'Password'}
-                <span className="auth-password">
-                  <input
-                    {...text('password')}
-                    type={visible ? 'text' : 'password'}
-                    autoComplete={
-                      mode === 'login' ? 'current-password' : 'new-password'
-                    }
-                    minLength={mode === 'login' ? 1 : 12}
-                    maxLength={128}
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label={visible ? 'Hide password' : 'Show password'}
-                    onClick={() => setVisible(!visible)}
-                  >
-                    {visible ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </span>
+                Recovery code
+                <input
+                  {...text('code')}
+                  required
+                  minLength={32}
+                  maxLength={32}
+                  autoComplete="off"
+                />
               </label>
-              {mode !== 'login' && (
-                <label>
-                  Confirm password
-                  <input
-                    {...text('confirm')}
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    minLength={12}
-                    maxLength={72}
-                  />
-                </label>
-              )}
-              {mode === 'login' && (
-                <div className="auth-options">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={form.remember}
-                      onChange={(e) =>
-                        setForm({ ...form, remember: e.target.checked })
-                      }
-                    />{' '}
-                    Remember me
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('reset');
-                      setForm(blank);
-                      setError('');
-                      setMessage('');
-                    }}
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-              )}
-              {error && (
-                <p role="alert" className="studio-error">
-                  {error}
-                </p>
-              )}
-              {message && <p role="status">{message}</p>}
-              <button
-                className="studio-button studio-primary auth-submit"
-                disabled={busy}
-              >
-                {busy
-                  ? 'Please wait…'
-                  : setup
-                    ? 'Create workspace'
-                    : reset
-                      ? 'Reset password'
-                      : 'Sign in'}{' '}
-                <ArrowUpRight size={18} />
-              </button>
-              {reset && (
+            ) : (
+              <label>
+                Username or email
+                <input
+                  {...text('username')}
+                  required
+                  maxLength={254}
+                  autoComplete="username"
+                />
+              </label>
+            )}
+            <label>
+              {reset ? 'New password' : 'Password'}
+              <span className="auth-password">
+                <input
+                  {...text('password')}
+                  type={visible ? 'text' : 'password'}
+                  autoComplete={reset ? 'new-password' : 'current-password'}
+                  maxLength={128}
+                  required
+                />
                 <button
-                  className="studio-button"
                   type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setForm(blank);
-                    setError('');
-                  }}
+                  aria-label={visible ? 'Hide password' : 'Show password'}
+                  onClick={() => setVisible(!visible)}
                 >
-                  Back to sign in
+                  {visible ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
-              )}
-            </form>
-          </>
+              </span>
+            </label>
+            {reset && (
+              <label>
+                Confirm password
+                <input
+                  {...text('confirm')}
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  maxLength={72}
+                />
+              </label>
+            )}
+            {!reset && (
+              <div className="auth-options">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={form.remember}
+                    onChange={(e) =>
+                      setForm({ ...form, remember: e.target.checked })
+                    }
+                  />{' '}
+                  Remember me
+                </label>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => changeMode('reset')}
+                >
+                  Forgot password?
+                </button>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="studio-error">
+                {error}
+              </p>
+            )}
+            {message && <p role="status">{message}</p>}
+            <button
+              className="studio-button studio-primary auth-submit"
+              disabled={busy}
+            >
+              {busy ? 'Please wait…' : reset ? 'Reset password' : 'Sign in'}{' '}
+              <ArrowUpRight size={18} />
+            </button>
+            <button
+              className="studio-button"
+              type="button"
+              disabled={busy}
+              onClick={() => changeMode(mode === 'login' ? 'create' : 'login')}
+            >
+              {mode === 'login' ? 'Create account' : 'Back to sign in'}
+            </button>
+          </form>
         )}
       </section>
     </main>

@@ -7,8 +7,6 @@ import { notify, settings } from './operations.js';
 
 const tables = [
   'users',
-  'roles',
-  'permissions',
   'unsubscribe_list',
   'suppression_list',
   'contacts',
@@ -106,13 +104,13 @@ export async function restoreBackup(db, filename) {
       backup.pragma('quick_check', { simple: true }) !== 'ok' ||
       !backup
         .prepare(
-          "SELECT 1 FROM users WHERE role = 'super_admin' AND is_active = 1",
+          "SELECT 1 FROM users WHERE is_active = 1 AND (role = 'super_admin' OR (role = 'administrator' AND ?))",
         )
-        .get()
+        .get(version < activeVersion ? 1 : 0)
     ) {
       return {
         ok: false,
-        error: 'Choose a healthy workspace backup with an active Super Admin.',
+        error: 'Choose a healthy workspace backup with an active admin.',
       };
     }
     if (version < activeVersion) {

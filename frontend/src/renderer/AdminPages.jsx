@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import AdminAccountForm from './AdminAccountForm.jsx';
 import { Modal, PageHeading, formatDate, useToast } from './ui.jsx';
 import {
   Action,
@@ -10,41 +11,59 @@ import {
   useQuery,
 } from './workspace-ui.jsx';
 
-const roles = {
-  super_admin: 'Super Admin',
+const userDirectoryQuery = { scope: 'all' };
+const userRoleLabels = {
+  super_admin: 'Admin',
   administrator: 'Administrator',
-  marketing_manager: 'Campaign Manager',
-  campaign_operator: 'Marketing Staff',
+  marketing_manager: 'Marketing manager',
+  campaign_operator: 'Campaign operator',
   viewer: 'Viewer',
 };
-const emptyUser = {
-  fullName: '',
-  username: '',
-  email: '',
-  password: '',
-  role: 'viewer',
-  active: true,
-};
 
-export function Users({ user }) {
+export function UserDirectory() {
+  const query = useQuery('users', userDirectoryQuery);
+
+  return (
+    <div className="studio-page">
+      <PageHeading title="User accounts" />
+      <QueryState query={query} />
+      {query.data && (
+        <section className="studio-card">
+          <DataTable
+            empty="No user accounts found."
+            omit={['id']}
+            rows={query.data.users.map((account) => ({
+              id: account.id,
+              Name: account.fullName,
+              Username: account.username,
+              Email: account.email,
+              'Contact number': account.phone || '—',
+              Role: userRoleLabels[account.role] ?? account.role,
+              Status: account.active ? 'Active' : 'Disabled',
+              'Last sign-in': formatDate(account.lastLogin),
+            }))}
+          />
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function Admins({ user }) {
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const query = useQuery('users', undefined, revision);
-  const allowed = (row) =>
-    row.id !== user.id &&
-    row.role !== 'super_admin' &&
-    (row.role !== 'administrator' || user.role === 'super_admin');
-  const update = (key, value) =>
-    setEditing((current) => ({ ...current, [key]: value }));
+  const toast = useToast();
   async function modify(method, input) {
     setError('');
     setBusy(true);
     try {
       await call(method, input);
       setEditing(null);
-      setRevision(revision + 1);
+      setRevision((value) => value + 1);
+      if (method === 'saveUser' && !input.id) toast('Admin account created.');
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -55,17 +74,17 @@ export function Users({ user }) {
   return (
     <div className="studio-page">
       <PageHeading
-        title="Users"
-        description="Manage workspace accounts and review recent sign-ins."
+        title="Admins"
+        description="Manage admin accounts and review recent sign-ins."
         actions={
           <Action
             primary
             onClick={() => {
               setError('');
-              setEditing(emptyUser);
+              setEditing({});
             }}
           >
-            New user
+            New admin
           </Action>
         }
       />
@@ -77,22 +96,20 @@ export function Users({ user }) {
             {query.data.users.map((row) => (
               <article className="studio-record" key={row.id}>
                 <div>
-                  <h2>
-                    {row.fullName}{' '}
-                    <span className="studio-badge">{roles[row.role]}</span>
-                  </h2>
+                  <h2>{row.fullName}</h2>
                   <p>
                     {row.username} · {row.email} ·{' '}
                     {row.active ? 'Active' : 'Disabled'}
                   </p>
+                  {row.phone && <p>{row.phone}</p>}
                   <p>Last sign-in {formatDate(row.lastLogin)}</p>
                 </div>
-                {allowed(row) && (
+                {row.id !== user.id && (
                   <div className="studio-actions">
                     <Action
                       onClick={() => {
                         setError('');
-                        setEditing({ ...row, password: '' });
+                        setEditing(row);
                       }}
                     >
                       Edit account
@@ -101,7 +118,7 @@ export function Users({ user }) {
                       danger
                       disabled={busy}
                       onClick={() =>
-                        window.confirm('Delete this user account?') &&
+                        window.confirm('Delete this admin account?') &&
                         modify('deleteUser', row.id)
                       }
                     >
@@ -111,55 +128,6 @@ export function Users({ user }) {
                 )}
               </article>
             ))}
-          </section>
-          <section className="studio-card">
-            <h2>Role permissions</h2>
-            {['marketing_manager', 'campaign_operator', 'viewer'].map(
-              (role) => {
-                const assigned = query.data.permissions
-                  .filter((row) => row.role_id === role)
-                  .map((row) => row.permission);
-                const edit = assigned.includes('workspace.edit');
-                const send = assigned.includes('campaign.send');
-                return (
-                  <div className="studio-record" key={role}>
-                    <strong>{roles[role]}</strong>
-                    <div className="studio-actions">
-                      <label className="studio-check">
-                        <input
-                          type="checkbox"
-                          checked={edit}
-                          disabled={busy}
-                          onChange={(e) =>
-                            modify('savePermissions', {
-                              role,
-                              edit: e.target.checked,
-                              send: e.target.checked && send,
-                            })
-                          }
-                        />
-                        Edit workspace data
-                      </label>
-                      <label className="studio-check">
-                        <input
-                          type="checkbox"
-                          checked={send}
-                          disabled={busy || !edit}
-                          onChange={(e) =>
-                            modify('savePermissions', {
-                              role,
-                              edit,
-                              send: e.target.checked,
-                            })
-                          }
-                        />
-                        Send and schedule campaigns
-                      </label>
-                    </div>
-                  </div>
-                );
-              },
-            )}
           </section>
           <section className="studio-card">
             <h2>Login history</h2>
@@ -175,75 +143,19 @@ export function Users({ user }) {
       )}
       {editing && (
         <Modal
-          title={editing.id ? 'Edit user' : 'Create user'}
-          onClose={() => setEditing(null)}
+          title={editing.id ? 'Edit admin' : 'Create admin'}
+          onClose={() => {
+            if (!busy) setEditing(null);
+          }}
         >
-          <form
-            className="studio-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              modify('saveUser', editing);
-            }}
-          >
-            {[
-              ['fullName', 'Full name', 'text', 100],
-              ['username', 'Username', 'text', 30],
-              ['email', 'Email', 'email', 254],
-            ].map(([key, label, type, max]) => (
-              <Field label={label} key={key}>
-                <input
-                  required
-                  type={type}
-                  maxLength={max}
-                  value={editing[key]}
-                  onChange={(e) => update(key, e.target.value)}
-                />
-              </Field>
-            ))}
-            <Field label="Role">
-              <select
-                value={editing.role}
-                onChange={(e) => update('role', e.target.value)}
-              >
-                {Object.entries(roles)
-                  .filter(
-                    ([key]) =>
-                      key !== 'super_admin' &&
-                      (key !== 'administrator' || user.role === 'super_admin'),
-                  )
-                  .map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-              </select>
-            </Field>
-            <Field label={editing.id ? 'New password (optional)' : 'Password'}>
-              <input
-                type="password"
-                minLength={12}
-                maxLength={72}
-                autoComplete="new-password"
-                required={!editing.id}
-                value={editing.password}
-                onChange={(e) => update('password', e.target.value)}
-              />
-            </Field>
-            <label className="studio-check">
-              <input
-                type="checkbox"
-                checked={editing.active}
-                onChange={(e) => update('active', e.target.checked)}
-              />{' '}
-              Account active
-            </label>
-            <ErrorText text={error} />
-            <div className="studio-actions studio-wide">
-              <Action primary type="submit" disabled={busy}>
-                Save user
-              </Action>
-            </div>
-          </form>
+          <AdminAccountForm
+            key={editing.id ?? 'new'}
+            account={editing}
+            busy={busy}
+            error={error}
+            onCancel={() => setEditing(null)}
+            onSave={(details) => modify('saveUser', details)}
+          />
         </Modal>
       )}
     </div>
@@ -318,7 +230,7 @@ export function Activity() {
   );
 }
 
-export function Settings({ admin, user, onSignOut, theme, toggleTheme }) {
+export function Settings({ onSignOut, theme, toggleTheme }) {
   return (
     <div className="studio-page">
       <PageHeading title="Settings" />
@@ -330,7 +242,7 @@ export function Settings({ admin, user, onSignOut, theme, toggleTheme }) {
         <Action onClick={toggleTheme}>Switch theme</Action>
       </section>
       <AccountSecurity onSignOut={onSignOut} />
-      {admin && <SystemSettings user={user} onSignOut={onSignOut} />}
+      <SystemSettings onSignOut={onSignOut} />
     </div>
   );
 }
@@ -393,7 +305,6 @@ function AccountSecurity({ onSignOut }) {
           <input
             required
             type="password"
-            minLength={12}
             maxLength={72}
             autoComplete="new-password"
             value={password}
@@ -427,7 +338,7 @@ function AccountSecurity({ onSignOut }) {
   );
 }
 
-function SystemSettings({ user, onSignOut }) {
+function SystemSettings({ onSignOut }) {
   const [revision, setRevision] = useState(0);
   const query = useQuery('settings', undefined, revision);
   const [form, setForm] = useState(null);
@@ -560,15 +471,13 @@ function SystemSettings({ user, onSignOut }) {
             >
               Back up now
             </Action>
-            {user.role === 'super_admin' && (
-              <Action
-                danger
-                disabled={busy}
-                onClick={() => run('restore', undefined, 'Database restored.')}
-              >
-                Restore database
-              </Action>
-            )}
+            <Action
+              danger
+              disabled={busy}
+              onClick={() => run('restore', undefined, 'Database restored.')}
+            >
+              Restore database
+            </Action>
           </div>
           <DataTable
             rows={query.data.backups}

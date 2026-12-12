@@ -1,5 +1,10 @@
 import bcrypt from 'bcryptjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import {
+  isValidUserEmail,
+  newPasswordError,
+  normalizeUserPhone,
+} from './auth-service.js';
 import { recordActivity } from './operations.js';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -9,95 +14,45 @@ const publicUser = (row) => ({
   fullName: row.full_name,
   username: row.username,
   email: row.email,
+  phone: row.phone,
   role: row.role,
   active: Boolean(row.is_active),
   lastLogin: row.last_login,
 });
-const roles = [
-  'administrator',
-  'marketing_manager',
-  'campaign_operator',
-  'viewer',
-];
-
-export const needsSetup = (db) =>
-  !db.prepare('SELECT 1 FROM users LIMIT 1').get();
-export const listUsers = (db) =>
-  db.prepare('SELECT * FROM users ORDER BY created_at').all().map(publicUser);
+export function listUsers(db, { includeAll = false } = {}) {
+  const filter = includeAll ? '' : " WHERE role = 'super_admin'";
+  return db
+    .prepare(
+      'SELECT id, full_name, username, email, phone, role, is_active, last_login FROM users' +
+        filter +
+        ' ORDER BY created_at',
+    )
+    .all()
+    .map(publicUser);
+}
+const isActiveAdmin = (db, id) =>
+  db
+    .prepare("SELECT 1 FROM users WHERE id = ? AND role = 'super_admin' AND is_active = 1")
+    .get(id);
 export const getUser = (db, id) => {
   const user =
     id &&
-    db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(id);
+    db
+      .prepare("SELECT * FROM users WHERE id = ? AND role = 'super_admin' AND is_active = 1")
+      .get(id);
   return user
     ? {
         ...publicUser(user),
-        permissions: db
-          .prepare('SELECT permission FROM permissions WHERE role_id = ?')
-          .pluck()
-          .all(user.role),
+        permissions: ['workspace.read', 'workspace.edit', 'campaign.send', 'workspace.admin'],
       }
     : null;
 };
 export const listLoginHistory = (db) =>
   db
     .prepare(
-      'SELECT l.*, u.username FROM login_history l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.created_at DESC LIMIT 300',
+      "SELECT l.*, u.username FROM login_history l JOIN users u ON u.id = l.user_id WHERE u.role = 'super_admin' ORDER BY l.created_at DESC LIMIT 300",
     )
     .all();
-export const rolePermissions = (db) =>
-  db
-    .prepare(
-      'SELECT role_id, permission FROM permissions ORDER BY role_id, permission',
-    )
-    .all();
-
-export function saveRolePermissions(db, actor, input) {
-  if (
-    !['marketing_manager', 'campaign_operator', 'viewer'].includes(
-      input?.role,
-    ) ||
-    typeof input.edit !== 'boolean' ||
-    typeof input.send !== 'boolean' ||
-    (input.send && !input.edit)
-  ) {
-    return problem(
-      'Choose valid role permissions. Sending access requires editing access.',
-    );
-  }
-  db.transaction(() => {
-    db.prepare(
-      "DELETE FROM permissions WHERE role_id = ? AND permission IN ('workspace.edit','campaign.send')",
-    ).run(input.role);
-    const grant = db.prepare('INSERT INTO permissions VALUES (?, ?)');
-    if (input.edit) grant.run(input.role, 'workspace.edit');
-    if (input.send) grant.run(input.role, 'campaign.send');
-    recordActivity(
-      db,
-      actor.id,
-      'role.permissions_updated',
-      'role',
-      input.role,
-      'Role permissions updated.',
-    );
-  }).immediate();
-  return { ok: true };
-}
-
-export function newPasswordError(password) {
-  if (
-    typeof password !== 'string' ||
-    password.length < 12 ||
-    Buffer.byteLength(password) > 72 ||
-    !/[a-z]/.test(password) ||
-    !/[A-Z]/.test(password) ||
-    !/\d/.test(password) ||
-    !/[^a-zA-Z0-9]/.test(password)
-  ) {
-    return 'Use 12–72 UTF-8 bytes, including uppercase and lowercase letters, a number, and a symbol.';
-  }
-  return '';
-}
-
 function setPassword(db, id, passwordHash) {
   db.prepare(
     'UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
@@ -108,14 +63,7 @@ function setPassword(db, id, passwordHash) {
 
 export async function saveUser(db, actor, input) {
   const id = typeof input?.id === 'string' ? input.id : null;
-  const existing = id && db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-  if (
-    id &&
-    (!existing ||
-      existing.role === 'super_admin' ||
-      id === actor.id ||
-      (actor.role !== 'super_admin' && existing.role === 'administrator'))
-  ) {
+  if (id === actor.id) {
     return problem('You cannot manage this account.');
   }
   const fullName =
@@ -126,22 +74,24 @@ export async function saveUser(db, actor, input) {
       : '';
   const email =
     typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
+  const phone = normalizeUserPhone(input?.phone);
   const role = input?.role;
   if (
     fullName.length < 2 ||
     fullName.length > 100 ||
     !/^[a-z0-9._-]{3,30}$/.test(username) ||
-    email.length > 254 ||
-    !/^[^\s@<>,";]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)
+    !isValidUserEmail(email)
   )
     return problem('Enter a full name, username, and valid email.');
+  if (phone === null || (!id && phone === ''))
+    return problem('Enter a valid contact number with 7–15 digits.');
   if (
-    !roles.includes(role) ||
-    (role === 'administrator' && actor.role !== 'super_admin')
+    role !== undefined && role !== 'super_admin' && role !== 'administrator'
   )
-    return problem('Choose a role you can assign.');
+    return problem('This workspace supports admin accounts only.');
   const changePassword = !id || Boolean(input.password);
-  const passwordError = changePassword && newPasswordError(input.password);
+  const passwordError =
+    changePassword && newPasswordError(input.password, input.confirmPassword);
   if (passwordError) return problem(passwordError);
   const passwordHash = changePassword
     ? await bcrypt.hash(input.password, 12)
@@ -150,20 +100,21 @@ export async function saveUser(db, actor, input) {
   try {
     return db
       .transaction(() => {
+        if (!isActiveAdmin(db, actor.id))
+          return problem('Sign in with an active admin account.');
         if (id) {
           const updated = db
             .prepare(
-              'UPDATE users SET full_name=?, username=?, email=?, role=?, is_active=?, updated_at=? WHERE id=? AND role=?',
+              "UPDATE users SET full_name=?, username=?, email=?, phone=COALESCE(?, phone), is_active=?, updated_at=? WHERE id=? AND role='super_admin'",
             )
             .run(
               fullName,
               username,
               email,
-              role,
+              phone ?? null,
               input.active !== false ? 1 : 0,
               now,
               id,
-              existing.role,
             );
           if (!updated.changes)
             return problem('The account changed. Refresh and try again.');
@@ -172,14 +123,15 @@ export async function saveUser(db, actor, input) {
             db.prepare('DELETE FROM user_sessions WHERE user_id=?').run(id);
         } else {
           db.prepare(
-            'INSERT INTO users (id, full_name, username, email, role, password_hash, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+            "INSERT INTO users (id, full_name, username, email, phone, role, password_hash, is_active, created_at, updated_at) VALUES (?,?,?,?,?,'super_admin',?,?,?,?)",
           ).run(
             randomUUID(),
             fullName,
             username,
             email,
-            role,
+            phone ?? '',
             passwordHash,
+            input.active !== false ? 1 : 0,
             now,
             now,
           );
@@ -206,11 +158,13 @@ export function deleteUser(db, actor, id) {
   if (actor.id === id) return problem('You cannot delete your own account.');
   return db
     .transaction(() => {
+      if (!isActiveAdmin(db, actor.id))
+        return problem('Sign in with an active admin account.');
       const result = db
         .prepare(
-          "DELETE FROM users WHERE id = ? AND role != 'super_admin' AND (role != 'administrator' OR ? = 'super_admin')",
+          "DELETE FROM users WHERE id = ? AND role = 'super_admin'",
         )
-        .run(id, actor.role);
+        .run(id);
       if (!result.changes) return problem('You cannot delete this account.');
       recordActivity(db, actor.id, 'user.deleted', 'user', id, 'User removed.');
       return { ok: true };
@@ -234,7 +188,7 @@ export async function resetWithCode(db, input) {
   const code = hash(input.code);
   const user = db
     .prepare(
-      'SELECT u.id FROM password_recovery r JOIN users u ON u.id = r.user_id WHERE r.code_hash = ? AND u.is_active = 1',
+      "SELECT u.id FROM password_recovery r JOIN users u ON u.id = r.user_id WHERE r.code_hash = ? AND u.role = 'super_admin' AND u.is_active = 1",
     )
     .get(code);
   if (!user) return problem('Recovery code is invalid or was already used.');
@@ -242,6 +196,7 @@ export async function resetWithCode(db, input) {
   return db
     .transaction(() => {
       if (
+        !isActiveAdmin(db, user.id) ||
         !db
           .prepare(
             'DELETE FROM password_recovery WHERE user_id = ? AND code_hash = ?',
@@ -282,7 +237,7 @@ export async function changePassword(db, user, input) {
       if (
         !db
           .prepare(
-            'SELECT 1 FROM users WHERE id=? AND password_hash=? AND is_active=1',
+            "SELECT 1 FROM users WHERE id=? AND password_hash=? AND role='super_admin' AND is_active=1",
           )
           .get(user.id, row.password_hash)
       )

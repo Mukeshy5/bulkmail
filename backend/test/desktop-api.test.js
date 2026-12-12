@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import os from "node:os";
@@ -7,6 +8,7 @@ import { test } from "node:test";
 import { loadCredentialStore } from "../src/credential-store.js";
 import { openDatabase } from "../src/database.js";
 import { createDesktopApp } from "../src/desktop-app.js";
+import { createRecoveryCode, newSession } from "../src/admin-service.js";
 
 async function serve(db, credentials) {
   const server = createDesktopApp(db, credentials).listen(0, "127.0.0.1");
@@ -109,30 +111,25 @@ test("desktop HTTP API authenticates, applies permissions, and writes persistent
       "workspace:saveUser",
       {
         ...loginDetails,
-        email: "viewer@example.test",
-        username: "testviewer",
-        role: "viewer",
+        email: "second-admin@example.test",
+        username: "secondadmin",
       },
       token,
     );
     assert.ok(createdUser.result.ok, createdUser.result.error);
-    const viewer = (
+    const secondAdmin = (
       await api.call("auth:login", {
-        username: "testviewer",
+        username: "secondadmin",
         password: loginDetails.password,
       })
-    ).result.token;
-    assert.equal((await api.call("contacts:list", {}, viewer)).result.total, 2);
-    assert.equal(
-      (
-        await api.call(
-          "contacts:create",
-          { fullName: "Denied", email: "denied@example.test" },
-          viewer,
-        )
-      ).status,
-      403,
-    );
+    ).result;
+    assert.equal(secondAdmin.user.role, "super_admin");
+    assert.equal((await api.call("contacts:list", {}, secondAdmin.token)).result.total, 2);
+    assert.equal((await api.call("workspace:users", undefined, secondAdmin.token)).result.users.length, 2);
+    const deniedRole = await api.call("workspace:saveUser", {
+      ...loginDetails, username: "viewer", email: "viewer@example.test", role: "viewer",
+    }, token);
+    assert.equal(deniedRole.result.ok, false);
 
     await api.close();
     db.close();
@@ -146,6 +143,121 @@ test("desktop HTTP API authenticates, applies permissions, and writes persistent
     if (db.open) db.close();
     await rm(filename, { force: true });
     await rmdir(folder);
+  }
+});
+
+test("admin-only upgrade preserves admin access and revokes former user access", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "bulk-mail-admin-only-"));
+  const filename = path.join(folder, "workspace.sqlite");
+  let db = openDatabase(filename);
+  let api;
+  const password = "ReliableTest#81";
+  const admin = {
+    fullName: "Integration Admin",
+    username: "testadmin",
+    email: "admin@example.test",
+    password,
+  };
+  try {
+    api = await serve(db, {});
+    const setup = (await api.call("auth:register", admin)).result;
+    assert.ok(setup.ok, setup.error);
+    await api.close();
+    api = null;
+    const version = db.pragma("user_version", { simple: true });
+    db.exec("ALTER TABLE users DROP COLUMN phone; CREATE TABLE roles (id TEXT PRIMARY KEY); CREATE TABLE permissions (role_id TEXT);");
+    db.pragma(`user_version = ${version - 2}`);
+    const insert = db.prepare(
+      "INSERT INTO users (id, full_name, username, email, password_hash, role, created_at, updated_at) SELECT ?, ?, ?, ?, password_hash, ?, created_at, updated_at FROM users WHERE id = ?",
+    );
+    insert.run("legacy-admin", "Legacy Admin", "legacyadmin", "legacyadmin@example.test", "administrator", setup.user.id);
+    insert.run("legacy-user", "Legacy Viewer", "legacyviewer", "legacyviewer@example.test", "viewer", setup.user.id);
+    const adminToken = newSession(db, { id: "legacy-admin" }, false);
+    const viewerToken = newSession(db, { id: "legacy-user" }, false);
+    const { code } = createRecoveryCode(db, { id: "legacy-user" });
+    db.close();
+
+    db = openDatabase(filename);
+    api = await serve(db, {});
+    assert.equal(db.prepare("SELECT is_active FROM users WHERE id = 'legacy-user'").pluck().get(), 0);
+    assert.equal((await api.call("contacts:list", {}, viewerToken)).status, 401);
+    assert.equal((await api.call("auth:login", { username: "legacyviewer", password })).result.ok, false);
+    assert.equal((await api.call("workspace:resetPassword", { code, password })).result.ok, false);
+    assert.equal((await api.call("auth:login", { username: "legacyadmin", password })).result.user.role, "super_admin");
+    const { users } = (await api.call("workspace:users", undefined, adminToken)).result;
+    assert.equal(users.length, 2);
+    assert.ok(users.every((user) => user.phone === ""));
+    const directoryInput = { scope: "all" };
+    assert.equal((await api.call("workspace:users", directoryInput)).status, 401);
+    assert.equal((await api.call("workspace:users", directoryInput, viewerToken)).status, 401);
+    const directory = (await api.call("workspace:users", directoryInput, adminToken)).result.users;
+    assert.equal(directory.length, 3);
+    const formerViewer = directory.find((user) => user.id === "legacy-user");
+    assert.equal(formerViewer.role, "viewer");
+    assert.equal(formerViewer.active, false);
+    assert.ok(directory.every((user) => !("password_hash" in user)));
+    assert.equal((await api.call("workspace:savePermissions", {}, adminToken)).status, 404);
+    const registration = (await api.call("auth:register", { ...admin, username: "anotheradmin", email: "another@example.test" })).result;
+    assert.match(registration.error, /setup is complete/);
+  } finally {
+    if (api) await api.close();
+    if (db.open) db.close();
+    await rm(filename, { force: true });
+    await rmdir(folder);
+  }
+});
+
+test("the local desktop can directly create accounts in an initialized workspace", async () => {
+  const db = openDatabase(":memory:");
+  const registrationKey = randomBytes(32).toString("base64url");
+  const api = await serve(db, { registrationKey });
+  const admin = {
+    fullName: "First Admin",
+    username: "firstadmin",
+    email: "firstadmin@gmail.com",
+    phone: "+91 98765 43210",
+    password: "a",
+    confirmPassword: "a",
+  };
+  const nextAdmin = {
+    ...admin,
+    fullName: "Second Admin",
+    username: "secondadmin",
+    email: "secondadmin@gmail.com",
+    phone: "+91 87654 32109",
+    password: "123",
+    confirmPassword: "123",
+  };
+  try {
+    const missingPassword = await api.call("auth:register", { ...admin, password: "", confirmPassword: "" });
+    assert.match(missingPassword.result.error, /Enter a password/);
+    const mismatch = await api.call("auth:register", { ...admin, confirmPassword: "DifferentPassword#1" });
+    assert.match(mismatch.result.error, /Passwords do not match/);
+    const invalidNumber = await api.call("auth:register", { ...admin, phone: "12" });
+    assert.match(invalidNumber.result.error, /valid contact number/);
+    const first = await api.call("auth:register", admin);
+    assert.equal(first.result.user.phone, admin.phone);
+
+    const missingKey = await api.call("auth:register", nextAdmin);
+    assert.equal(missingKey.result.setupComplete, true);
+    const invalidKey = await api.call("auth:register", nextAdmin, undefined, {
+      "X-Bulk-Mail-Registration": randomBytes(32).toString("base64url"),
+    });
+    assert.equal(invalidKey.result.ok, false);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM users").pluck().get(), 1);
+
+    const created = await api.call("auth:register", nextAdmin, undefined, {
+      "X-Bulk-Mail-Registration": registrationKey,
+    });
+    assert.ok(created.result.ok, created.result.error);
+    assert.equal((await api.call("auth:current-user")).result.user, null);
+    const login = await api.call("auth:login", nextAdmin);
+    assert.ok(login.result.ok, login.result.error);
+    assert.equal(login.result.user.phone, nextAdmin.phone);
+    assert.equal(db.prepare("SELECT COUNT(*) FROM activity_log WHERE action = 'user.created' AND entity_id = ?").pluck().get(login.result.user.id), 1);
+  } finally {
+    await api.close();
+    db.close();
   }
 });
 

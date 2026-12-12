@@ -29,7 +29,7 @@ The desktop app connects to the backend API at `http://127.0.0.1:3002`. The back
 
 Keep SMTP credentials and integration secrets in the backend. The desktop API stays bound to loopback and should remain outside the public reverse proxy.
 
-Create the Super Admin account on a new database. The Users page can then create additional accounts and adjust editing and sending permissions. Generate and save a one-time recovery code from Settings. Electron can remember a sign-in by storing an encrypted backend session token in its user profile.
+Use **Create account** on the sign-in screen to set up the workspace or add another admin. For an existing workspace, run the desktop app and backend under the same operating system account. You can also add admins from **Admins** after signing in. Existing Super Admin and Administrator accounts can sign in as Admin after upgrading. Former non-admin accounts are disabled and their records are preserved. Generate and save a one-time recovery code from Settings. Electron can remember a sign-in by storing an encrypted backend session token in its user profile.
 
 On Windows, the backend protects its SMTP encryption key with the Windows data protection API for the user account running the backend. On other platforms it uses a private key file alongside the database. To provide a key through a managed secret store, set `BULK_MAIL_CREDENTIAL_KEY` to a base64-encoded 32-byte key. Keep the same key when moving the database or restoring SMTP credentials under a different service account.
 

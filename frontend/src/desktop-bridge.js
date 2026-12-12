@@ -10,6 +10,7 @@ import {
 } from 'electron';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { readDesktopRegistrationKey } from '../../shared/desktop-registration.js';
 
 const forwarded = [
   'workspace:segments',
@@ -34,7 +35,6 @@ const forwarded = [
   'workspace:readNotification',
   'workspace:users',
   'workspace:saveUser',
-  'workspace:savePermissions',
   'workspace:deleteUser',
   'workspace:newRecoveryCode',
   'workspace:resetPassword',
@@ -152,7 +152,7 @@ function desktopOrigin() {
   );
 }
 
-async function request(origin, name, input, token) {
+async function request(origin, name, input, token, registrationKey) {
   const [group, operation] = name.split(':');
   let response;
   try {
@@ -162,6 +162,7 @@ async function request(origin, name, input, token) {
         'Content-Type': 'application/json',
         'X-Bulk-Mail-Client': 'desktop-v1',
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(registrationKey ? { 'X-Bulk-Mail-Registration': registrationKey } : {}),
       },
       body: JSON.stringify({ input }),
       redirect: 'error',
@@ -251,7 +252,11 @@ export function registerDesktopBridge(getWindow) {
   }
 
   handle('auth:needs-setup', () => call('auth:needs-setup'));
-  handle('auth:register', (input) => call('auth:register', input));
+  handle('auth:register', async (input) => {
+    const origin = endpoint();
+    const registrationKey = await readDesktopRegistrationKey(new URL(origin).port || 80);
+    return request(origin, 'auth:register', input, token, registrationKey);
+  });
   handle('auth:login', async (input) => {
     const remember =
       input?.remember === true && safeStorage.isEncryptionAvailable();

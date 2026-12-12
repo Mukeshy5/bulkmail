@@ -789,6 +789,10 @@
   align-self: center;
   padding: 35px clamp(20px, 6vw, 68px);
 }
+.auth-create-content {
+  width: min(100%, 660px);
+  padding-inline: clamp(20px, 4vw, 48px);
+}
 .auth-content h2 {
   font-size: 32px;
   font-weight: 720;
@@ -816,7 +820,8 @@
 .auth-password {
   position: relative;
 }
-.auth-form .auth-password input {
+.auth-form .auth-password input,
+.admin-account-form .auth-password input {
   padding-right: 41px;
 }
 .auth-password button {
@@ -850,6 +855,41 @@
 }
 .auth-small-brand {
   display: none;
+}
+.admin-account-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+  container-type: inline-size;
+}
+.admin-account-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.admin-account-fields .studio-field input {
+  min-height: 42px;
+}
+.admin-account-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--studio-border);
+}
+.admin-account-actions .studio-button {
+  min-height: 42px;
+  padding-inline: 14px;
+  font-size: 13px;
+}
+@container (max-width: 360px) {
+  .admin-account-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-account-actions .studio-button {
+    flex: 1 1 auto;
+  }
 }
 @media (max-width: 1050px) {
   .studio-shell {

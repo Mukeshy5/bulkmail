@@ -37,8 +37,6 @@ contextBridge.exposeInMainWorld('bulkMail', {
       ipcRenderer.invoke('workspace:readNotification', input),
     users: (input) => ipcRenderer.invoke('workspace:users', input),
     saveUser: (input) => ipcRenderer.invoke('workspace:saveUser', input),
-    savePermissions: (input) =>
-      ipcRenderer.invoke('workspace:savePermissions', input),
     deleteUser: (input) => ipcRenderer.invoke('workspace:deleteUser', input),
     newRecoveryCode: (input) =>
       ipcRenderer.invoke('workspace:newRecoveryCode', input),

@@ -56,7 +56,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const signedIn = Boolean(user);
+  const signedIn = user?.permissions?.includes('workspace.admin') ?? false;
   useEffect(() => {
     if (!signedIn) return;
     let active = true;
@@ -102,7 +102,7 @@ export default function App() {
             </button>
           </section>
         </main>
-      ) : user ? (
+      ) : signedIn ? (
         <Workspace user={user} onSignOut={handleSignOut} />
       ) : (
         <AuthScreen onAuthenticated={setUser} />

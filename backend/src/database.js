@@ -197,6 +197,13 @@ const migrations = [
     PRIMARY KEY (campaign_id, contact_id)
   );
   CREATE INDEX campaign_contacts_contact_idx ON campaign_contacts (contact_id);`,
+  `UPDATE users SET role = 'super_admin' WHERE role = 'administrator';
+  UPDATE users SET is_active = 0 WHERE role <> 'super_admin';
+  DELETE FROM user_sessions WHERE user_id IN (SELECT id FROM users WHERE role <> 'super_admin');
+  DELETE FROM password_recovery WHERE user_id IN (SELECT id FROM users WHERE role <> 'super_admin');
+  DROP TABLE permissions;
+  DROP TABLE roles;`,
+  "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';",
 ];
 
 export function openDatabase(databasePath) {

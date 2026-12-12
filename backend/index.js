@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdir } from 'node:fs/promises';
@@ -15,6 +16,7 @@ import { loadCredentialStore } from './src/credential-store.js';
 import { createDeliveryWorker } from './src/delivery-service.js';
 import { automaticBackup } from './src/backup-service.js';
 import { validateBackendConfig } from './src/config.js';
+import { publishDesktopRegistrationKey } from '../shared/desktop-registration.js';
 
 export async function startServices(config) {
   const { desktopPort, publicPort, confirmationPort } =
@@ -72,8 +74,10 @@ export async function startServices(config) {
   }
 
   try {
+    const registrationKey = randomBytes(32).toString('base64url');
     const desktop = createDesktopApp(db, {
       ...credentials,
+      registrationKey,
       isRestoring: () => Boolean(restoreWork),
       restoreWithWorker,
     });
@@ -88,6 +92,11 @@ export async function startServices(config) {
       servers.push(server);
       server.listen(port, '127.0.0.1');
       await once(server, 'listening');
+    }
+    try {
+      await publishDesktopRegistrationKey(desktopPort, registrationKey);
+    } catch (error) {
+      console.error('Could not publish the desktop registration key:', error.code || error.name);
     }
     worker = createDeliveryWorker(db, { decrypt: credentials.decrypt });
     worker.start();

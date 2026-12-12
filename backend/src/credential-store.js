@@ -1,47 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { windowsProtection } from '../../shared/windows-protection.js';
 
 const marker = Buffer.from('BMS2');
 const masterKeyBytes = 32;
-
-function windowsProtection(method, bytes) {
-  const script = [
-    'Add-Type -AssemblyName System.Security',
-    '$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())',
-    '$scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser',
-    '$result = [System.Security.Cryptography.ProtectedData]::' +
-      method +
-      '($bytes, $null, $scope)',
-    '[Console]::Out.Write([Convert]::ToBase64String($result))',
-  ].join('; ');
-  const powershell = path.join(
-    process.env.SystemRoot || 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe',
-  );
-  const output = execFileSync(
-    powershell,
-    [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      "$ErrorActionPreference = 'Stop'; " + script,
-    ],
-    {
-      input: bytes.toString('base64'),
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 15000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    },
-  );
-  return Buffer.from(output.trim(), 'base64');
-}
 
 async function readKey(filename) {
   const encrypted = await readFile(filename);
@@ -69,7 +32,7 @@ export async function loadCredentialStore(directory, configuredKey) {
       if (error.code !== 'ENOENT') throw error;
       key = randomBytes(masterKeyBytes);
       const protectedKey =
-        process.platform === 'win32' ? windowsProtection('Protect', key) : key;
+        process.platform === 'win32' ? await windowsProtection('Protect', key) : key;
       try {
         await writeFile(filename, protectedKey, { flag: 'wx', mode: 0o600 });
       } catch (writeError) {
