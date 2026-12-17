@@ -3,6 +3,39 @@ import templateStudioSchema from './template-studio-schema.js';
 import { seedTemplateCatalog } from './template-catalog.js';
 import workspaceSchema from './workspace-schema.js';
 
+function simplifyContactSchema(database) {
+  database.exec(`
+    DROP TRIGGER IF EXISTS synchronize_contact_tags_insert;
+    DROP TRIGGER IF EXISTS synchronize_contact_tags_update;
+    DROP TABLE IF EXISTS contact_tag_members;
+    DROP TABLE IF EXISTS contact_tags;
+    UPDATE signup_forms
+      SET options = json_remove(options, '$.customFields')
+      WHERE json_valid(options);
+    UPDATE signup_submissions
+      SET details = json_remove(details, '$.custom')
+      WHERE json_valid(details);
+  `);
+  const columns = new Set(
+    database.pragma('table_info(contacts)').map((column) => column.name),
+  );
+  for (const column of [
+    'first_name',
+    'last_name',
+    'designation',
+    'country',
+    'city',
+    'category',
+    'tags',
+    'source',
+    'address',
+    'custom_fields',
+  ]) {
+    if (columns.has(column))
+      database.exec(`ALTER TABLE contacts DROP COLUMN ${column}`);
+  }
+}
+
 const migrations = [
   `CREATE TABLE users (
     id TEXT PRIMARY KEY,
@@ -204,6 +237,7 @@ const migrations = [
   DROP TABLE permissions;
   DROP TABLE roles;`,
   "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';",
+  simplifyContactSchema,
 ];
 
 export function openDatabase(databasePath) {
@@ -219,7 +253,9 @@ export function openDatabase(databasePath) {
   while (version < migrations.length) {
     const targetVersion = version + 1;
     const migration = database.transaction(() => {
-      database.exec(migrations[version]);
+      if (typeof migrations[version] === 'function')
+        migrations[version](database);
+      else database.exec(migrations[version]);
       database.pragma(`user_version = ${targetVersion}`);
     });
     migration.immediate();

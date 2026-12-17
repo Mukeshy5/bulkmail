@@ -8,16 +8,21 @@ export function listForms(db) {
       'SELECT f.*, (SELECT count(*) FROM signup_submissions s WHERE s.form_id = f.id AND s.confirmed_at IS NOT NULL) AS subscribers FROM signup_forms f ORDER BY f.updated_at DESC',
     )
     .all()
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      consent: row.consent,
-      listId: row.list_id,
-      published: Boolean(row.published),
-      subscribers: row.subscribers,
-      ...JSON.parse(row.options),
-      url: publicUrl ? publicUrl + '/f/' + row.id : '',
-    }));
+    .map((row) => {
+      const options = JSON.parse(row.options);
+      return {
+        id: row.id,
+        name: row.name,
+        consent: row.consent,
+        listId: row.list_id,
+        published: Boolean(row.published),
+        subscribers: row.subscribers,
+        company: options.company === true,
+        phone: options.phone === true,
+        doubleOptIn: options.doubleOptIn !== false,
+        url: publicUrl ? publicUrl + '/f/' + row.id : '',
+      };
+    });
 }
 
 export function saveForm(db, actor, input) {
@@ -53,23 +58,11 @@ export function saveForm(db, actor, input) {
     .get(name);
   if (duplicate && duplicate.id !== input.id)
     return { ok: false, error: 'That form name is already in use.' };
-  const customFields = input.customFields ?? [];
-  if (
-    !Array.isArray(customFields) ||
-    customFields.length > 12 ||
-    !customFields.every((key) => /^[a-zA-Z0-9_-]{1,40}$/.test(key))
-  )
-    return {
-      ok: false,
-      error:
-        'Use up to 12 custom field names with letters, numbers, underscores, or hyphens.',
-    };
   const id = input.id || randomUUID();
   const options = JSON.stringify({
     company: input.company === true,
     phone: input.phone === true,
     doubleOptIn: input.doubleOptIn !== false,
-    customFields: [...new Set(customFields)],
   });
   db.transaction(() => {
     db.prepare(

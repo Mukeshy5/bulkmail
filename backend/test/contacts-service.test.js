@@ -3,7 +3,6 @@ import { afterEach, test } from "node:test";
 import {
   createContact,
   createContactList,
-  bulkAssignCategory,
   exportContacts,
   getContactListMembers,
   getDashboardSummary,
@@ -62,16 +61,46 @@ test("active subscribers require consent evidence and suppression cannot be bypa
   assert.equal(suppressionCount, 1);
 });
 
+test("editing simplified contact fields preserves private consent records", () => {
+  const database = createTestDatabase();
+  const created = createContact(database, null, {
+    fullName: "Subscribed Contact",
+    email: "person@example.com",
+    company: "Example Company",
+    phone: "555-0101",
+    subscriptionStatus: "subscribed",
+    consentSource: "Website signup",
+    consentAt: "2025-01-01",
+    consentEvidence: "Checked consent box",
+  });
+  const updated = updateContact(database, null, created.contact.id, {
+    ...created.contact,
+    fullName: "Updated Contact",
+  });
+  const consent = database
+    .prepare(
+      "SELECT consent_source, consent_at, consent_evidence FROM contacts WHERE id = ?",
+    )
+    .get(created.contact.id);
+
+  assert.equal(updated.ok, true);
+  assert.equal(updated.contact.fullName, "Updated Contact");
+  assert.deepEqual(consent, {
+    consent_source: "Website signup",
+    consent_at: "2025-01-01T00:00:00.000Z",
+    consent_evidence: "Checked consent box",
+  });
+});
+
 test("contact search, list membership, and dashboard data use persisted rows", () => {
   const database = createTestDatabase();
   const firstContact = createContact(database, null, {
     fullName: "Ada Lovelace",
     email: "ada@example.com",
     company: "Analytical Engines",
-    designation: "Mathematician",
     phone: "555-0103",
-    city: "London",
-    category: "Research",
+    city: "old city data is ignored",
+    designation: "old designation data is ignored",
   });
   const secondContact = createContact(database, null, {
     fullName: "Grace Hopper",
@@ -105,31 +134,24 @@ test("contact search, list membership, and dashboard data use persisted rows", (
   assert.equal(secondContact.contact.subscriptionStatus, "subscribed");
 });
 
-test("contact filters, bulk category updates, and Excel exports use selected records", async () => {
+test("contact filters and exports use only the simplified profile fields", async () => {
   const database = createTestDatabase();
   const contact = createContact(database, null, {
     fullName: "Ada Lovelace",
     email: "ada@example.com",
     company: "Analytical Engines",
-    designation: "Mathematician",
     phone: "555-0103",
-    category: "Research",
   });
   const other = createContact(database, null, {
     fullName: "Grace Hopper",
     email: "grace@example.com",
     company: "Navy Research",
     phone: "555-0104",
-    category: "Engineering",
     subscriptionStatus: "unsubscribed",
   });
 
-  const filtered = listContacts(database, {
-    company: "Analytical",
-    category: "Research",
-  });
-  const changed = bulkAssignCategory(database, null, [contact.contact.id], "VIP");
-  const selected = selectContactIds(database, { category: "VIP" });
+  const filtered = listContacts(database, { company: "Analytical" });
+  const selected = selectContactIds(database, { company: "Analytical" });
   const exported = await exportContacts(
     database,
     { ids: [contact.contact.id] },
@@ -138,12 +160,27 @@ test("contact filters, bulk category updates, and Excel exports use selected rec
   const dashboard = getDashboardSummary(database);
 
   assert.equal(filtered.total, 1);
-  assert.equal(filtered.contacts[0].designation, "Mathematician");
-  assert.deepEqual(changed, { ok: true, updated: 1 });
+  assert.deepEqual(Object.keys(filtered.contacts[0]).sort(), [
+    "company",
+    "email",
+    "fullName",
+    "id",
+    "phone",
+    "subscriptionStatus",
+  ]);
   assert.deepEqual(selected.ids, [contact.contact.id]);
   assert.equal(exported.ok, true);
   assert.equal(exported.file.format, "xlsx");
   assert.ok(Buffer.from(exported.file.base64, "base64").length > 0);
+  const columns = database
+    .pragma("table_info(contacts)")
+    .map((column) => column.name);
+  assert.deepEqual(
+    columns.filter((name) =>
+      ["first_name", "last_name", "designation", "country", "city", "category", "tags", "source", "address", "custom_fields"].includes(name),
+    ),
+    [],
+  );
   assert.equal(dashboard.contacts.unsubscribed, 1);
   assert.equal(other.contact.subscriptionStatus, "unsubscribed");
 });

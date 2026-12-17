@@ -37,7 +37,6 @@ function fixture(t) {
       email,
       company: "Example Company",
       phone: "555-0100",
-      country: "India",
       subscriptionStatus: status,
       consentAt: date,
       consentSource: "integration test",
@@ -64,16 +63,14 @@ test("schedule converts wall-clock times and rejects ambiguous DST times", () =>
   assert.equal(scheduleDate("2030-03-10T02:30", "America/New_York"), null);
 });
 
-test("personalization supports common contact fields and escapes HTML values", () => {
+test("personalization uses simplified contact fields and escapes HTML values", () => {
   const rendered = personalize(
-    "{{name}}|{{email}}|{{company}}|{{designation}}|{{city}}|{{country}}",
+    "{{name}}|{{first_name}}|{{last_name}}|{{email}}|{{company}}|{{phone}}",
     {
       full_name: "Ada <Lovelace>",
       email: "ada@example.test",
       company: "Analytical Engines",
-      designation: "Mathematician",
-      city: "London",
-      country: "UK",
+      phone: "555-0101",
     },
     "https://public.example.test/unsubscribe",
     true,
@@ -81,7 +78,7 @@ test("personalization supports common contact fields and escapes HTML values", (
 
   assert.equal(
     rendered,
-    "Ada &lt;Lovelace&gt;|ada@example.test|Analytical Engines|Mathematician|London|UK",
+    "Ada &lt;Lovelace&gt;|Ada|&lt;Lovelace&gt;|ada@example.test|Analytical Engines|555-0101",
   );
 });
 
@@ -105,6 +102,34 @@ test("campaigns can target selected subscribed contacts without a group", (t) =>
   assert.equal(planned.ok, true);
   assert.equal(planned.count, 1);
   assert.deepEqual(recipients.map((row) => row.email), [active.email]);
+});
+
+test("legacy segments with removed contact fields cannot resolve recipients", (t) => {
+  const { db, contact, list } = fixture(t);
+  const subscriber = contact("segment@example.test", "Segment Contact");
+  const listId = list("Legacy segment list", [subscriber.id]);
+  db.prepare("INSERT INTO contact_segments VALUES (?, ?, ?, ?, ?)").run(
+    "legacy-segment",
+    "Legacy country segment",
+    "and",
+    JSON.stringify([{ field: "country", operator: "eq", value: "India" }]),
+    new Date().toISOString(),
+  );
+
+  const segment = listSegments(db)[0];
+  assert.equal(segment.compatible, false);
+  assert.deepEqual(
+    resolveAudience(db, { listIds: [listId], segmentId: segment.id }),
+    [],
+  );
+  assert.equal(
+    saveSegment(db, {
+      name: "New country segment",
+      mode: "and",
+      rules: [{ field: "country", operator: "eq", value: "India" }],
+    }).ok,
+    false,
+  );
 });
 
 test("imported contacts can be consent-confirmed and sent through campaign completion", async (t) => {
@@ -172,9 +197,9 @@ test("campaign queue deduplicates, rechecks consent, and records SMTP submission
   const b = list("B list", [optIn.id]);
   assert.equal(
     saveSegment(db, {
-      name: "India",
+      name: "Company",
       mode: "and",
-      rules: [{ field: "country", operator: "eq", value: "India" }],
+      rules: [{ field: "company", operator: "eq", value: "Example Company" }],
     }).ok,
     true,
   );

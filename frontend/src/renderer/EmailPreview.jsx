@@ -6,8 +6,10 @@ export const sampleRecipient = {
   full_name: 'Alex Morgan',
   email: 'alex@example.test',
   company: 'Example Company',
-  country: 'United States',
   phone: '+1 202 555 0144',
+  designation: '',
+  country: '',
+  city: '',
   unsubscribe_url: '#unsubscribe-preview',
   current_date: new Date().toLocaleDateString('en-CA'),
 };

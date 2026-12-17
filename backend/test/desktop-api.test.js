@@ -166,7 +166,7 @@ test("admin-only upgrade preserves admin access and revokes former user access",
     api = null;
     const version = db.pragma("user_version", { simple: true });
     db.exec("ALTER TABLE users DROP COLUMN phone; CREATE TABLE roles (id TEXT PRIMARY KEY); CREATE TABLE permissions (role_id TEXT);");
-    db.pragma(`user_version = ${version - 2}`);
+    db.pragma(`user_version = ${version - 3}`);
     const insert = db.prepare(
       "INSERT INTO users (id, full_name, username, email, password_hash, role, created_at, updated_at) SELECT ?, ?, ?, ?, password_hash, ?, created_at, updated_at FROM users WHERE id = ?",
     );

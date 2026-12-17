@@ -334,16 +334,6 @@ function createApp(
     const row = hasGuard && formById.get(request.params.id);
     if (!row) return missing(response);
     const options = formOptions(row);
-    const fields = (options.customFields || [])
-      .map(
-        (name) =>
-          '<p><label>' +
-          safe(name) +
-          ' <input name="custom_' +
-          safe(name) +
-          '" maxlength="200"></label></p>',
-      )
-      .join('');
     return page(
       response,
       row.name,
@@ -356,7 +346,6 @@ function createApp(
         (options.phone
           ? '<p><label>Phone <input name="phone" type="tel" maxlength="40" autocomplete="tel"></label></p>'
           : '') +
-        fields +
         '<p><label><input required type="checkbox" name="consent" value="yes"> ' +
         safe(row.consent) +
         '</label></p><div class="cf-turnstile" data-sitekey="' +
@@ -369,7 +358,7 @@ function createApp(
     if (!row.list_id || suppression.get(submission.email)) return false;
     const input = JSON.parse(submission.details);
     db.prepare(
-      "INSERT INTO contacts (id,full_name,email,company,phone,source,custom_fields,subscription_status,consent_source,consent_at,consent_evidence,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'subscribed',?,?,?,?,?) " +
+      "INSERT INTO contacts (id,full_name,email,company,phone,subscription_status,consent_source,consent_at,consent_evidence,created_at,updated_at) VALUES (?,?,?,?,?,'subscribed',?,?,?,?,?) " +
         "ON CONFLICT(email) DO UPDATE SET subscription_status = 'subscribed', consent_source = excluded.consent_source, consent_at = excluded.consent_at, consent_evidence = excluded.consent_evidence, updated_at = excluded.updated_at WHERE contacts.subscription_status = 'pending'",
     ).run(
       randomUUID(),
@@ -377,8 +366,6 @@ function createApp(
       submission.email,
       input.company || '',
       input.phone || '',
-      'signup form',
-      JSON.stringify(input.custom),
       'signup form ' + row.name,
       date,
       input.evidence,
@@ -469,14 +456,6 @@ function createApp(
       ? randomBytes(24).toString('base64url')
       : null;
     const { name, email, company, phone } = data.data;
-    const custom = Object.fromEntries(
-      (options.customFields || []).map((field) => [
-        field,
-        typeof request.body['custom_' + field] === 'string'
-          ? request.body['custom_' + field].trim().slice(0, 200)
-          : '',
-      ]),
-    );
     const id = storeSignup.immediate(
       row,
       email,
@@ -484,7 +463,6 @@ function createApp(
         name,
         company: options.company ? company : '',
         phone: options.phone ? phone : '',
-        custom,
         evidence: row.consent,
       },
       confirmationToken,

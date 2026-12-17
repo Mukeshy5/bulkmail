@@ -485,7 +485,7 @@ function TemplateCard({
         {canEdit && (
           <div className="email-card-footer">
             <Action onClick={() => onAction('edit')}>
-              {item.isSystem ? 'Customize' : 'Edit'}
+              {item.isSystem ? 'Customize template' : 'Edit template'}
             </Action>
             <button
               className="email-use-link"

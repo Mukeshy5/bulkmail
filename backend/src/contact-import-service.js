@@ -174,19 +174,9 @@ function mappedContact(row, mapping) {
   };
   return {
     fullName: get('fullName'),
-    firstName: get('firstName'),
-    lastName: get('lastName'),
     email: get('email'),
     company: get('company'),
-    designation: get('designation'),
     phone: get('phone'),
-    country: get('country'),
-    city: get('city'),
-    category: get('category'),
-    tags: get('tags'),
-    source: get('source') || 'contact file import',
-    address: get('address'),
-    customFields: get('customFields'),
     consentSource: get('consentSource'),
     consentAt: get('consentAt'),
     consentEvidence: get('consentEvidence'),
@@ -320,14 +310,11 @@ export async function importContacts(database, actorUserId, input) {
 
   const insert = database.prepare(
     `INSERT INTO contacts (
-      id, full_name, first_name, last_name, email, company, phone, country,
-      city, category, tags, subscription_status, consent_source, consent_at,
-      source, address, custom_fields, consent_evidence,
-      created_at, updated_at
+      id, full_name, email, company, phone, subscription_status,
+      consent_source, consent_at, consent_evidence, created_at, updated_at
     ) VALUES (
-      @id, @fullName, @firstName, @lastName, @email, @company, @phone,
-      @country, @city, @category, @tags, 'pending', @consentSource, @consentAt,
-      @source, @address, @customFields, @consentEvidence, @now, @now
+      @id, @fullName, @email, @company, @phone, 'pending',
+      @consentSource, @consentAt, @consentEvidence, @now, @now
     )`,
   );
   const saveReport = database.prepare(
@@ -346,7 +333,6 @@ export async function importContacts(database, actorUserId, input) {
       insert.run({
         id,
         ...contact,
-        tags: JSON.stringify(contact.tags),
         now,
       });
       for (const listId of uniqueListIds) addMember.run(listId, id, now);

@@ -58,8 +58,6 @@ const forwarded = [
   'contacts:delete',
   'contacts:bulk-delete',
   'contacts:bulk-status',
-  'contacts:bulk-tag',
-  'contacts:bulk-category',
   'contacts:export',
   'contacts:preview-import',
   'contacts:import',

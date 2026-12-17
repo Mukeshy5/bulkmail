@@ -117,12 +117,11 @@ test("TXT email lists import with inferred names and can assign multiple lists",
     .prepare("SELECT list_id, contact_id FROM contact_list_members ORDER BY list_id")
     .all();
   const ada = database
-    .prepare("SELECT full_name, designation FROM contacts WHERE email = ?")
+    .prepare("SELECT full_name FROM contacts WHERE email = ?")
     .get("ada.lovelace@example.com");
 
   assert.equal(result.ok, true);
   assert.equal(result.report.imported, 2);
   assert.equal(ada.full_name, "ada lovelace");
-  assert.equal(ada.designation, "");
   assert.equal(members.length, 4);
 });

@@ -11,8 +11,6 @@ import {
 } from './admin-service.js';
 import { loginUser, needsSetup, registerUser } from './auth-service.js';
 import {
-  bulkAssignTags,
-  bulkAssignCategory,
   bulkDeleteContacts,
   createContact,
   createContactList,
@@ -152,12 +150,6 @@ export function createDesktopApp(
   );
   register('contacts:bulk-delete', (ids, user) =>
     bulkDeleteContacts(db, user.id, ids),
-  );
-  register('contacts:bulk-tag', ({ ids, tags }, user) =>
-    bulkAssignTags(db, user.id, ids, tags),
-  );
-  register('contacts:bulk-category', ({ ids, category }, user) =>
-    bulkAssignCategory(db, user.id, ids, category),
   );
   register('contacts:bulk-status', (input, user) =>
     updateContactStatuses(db, user.id, input),

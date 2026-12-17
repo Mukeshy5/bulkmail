@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 const fields = new Set([
-  'country',
-  'city',
+  'full_name',
+  'email',
   'company',
-  'tags',
+  'phone',
+  'subscription_status',
   'consent_at',
-  'source',
-  'category',
   'list',
   'opens',
   'clicks',
@@ -25,12 +24,16 @@ export function listSegments(db) {
   return db
     .prepare('SELECT * FROM contact_segments ORDER BY name')
     .all()
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      mode: row.match_mode,
-      rules: JSON.parse(row.rules),
-    }));
+    .map((row) => {
+      const rules = JSON.parse(row.rules);
+      return {
+        id: row.id,
+        name: row.name,
+        mode: row.match_mode,
+        rules,
+        compatible: rules.every((rule) => fields.has(rule.field)),
+      };
+    });
 }
 
 export function saveSegment(db, segment) {
@@ -47,8 +50,7 @@ export function saveSegment(db, segment) {
       (rule) =>
         rule &&
         typeof rule.field === 'string' &&
-        (fields.has(rule.field) ||
-          /^custom\.[a-zA-Z0-9_-]{1,40}$/.test(rule.field)) &&
+        fields.has(rule.field) &&
         operators.has(rule.operator) &&
         typeof rule.value === 'string' &&
         rule.value.trim() &&
@@ -96,12 +98,9 @@ function matchesRule(rule, contact, lists, engagement) {
   const field = rule.field;
   const value = rule.value.trim().toLowerCase();
   let actual = contact[field];
-  if (field === 'tags') actual = JSON.parse(contact.tags);
   if (field === 'list') actual = lists.get(contact.id) || [];
   if (field === 'opens' || field === 'clicks')
     actual = engagement.get(contact.id)?.[field] ?? 0;
-  if (field.startsWith('custom.'))
-    actual = JSON.parse(contact.custom_fields)[field.slice(7)];
   const values = (Array.isArray(actual) ? actual : [actual ?? '']).map((item) =>
     String(item).toLowerCase(),
   );
@@ -147,6 +146,7 @@ export function resolveAudience(
   const excluded = new Set(exclusions.map((email) => email.toLowerCase()));
   const segment =
     segmentId && listSegments(db).find((row) => row.id === segmentId);
+  if (segmentId && (!segment || !segment.compatible)) return [];
   const membership = new Map();
   const lists = new Map();
   for (const row of db

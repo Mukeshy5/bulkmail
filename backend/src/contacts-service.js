@@ -23,25 +23,10 @@ function contactFromRow(row) {
   return {
     id: row.id,
     fullName: row.full_name,
-    firstName: row.first_name,
-    lastName: row.last_name,
     email: row.email,
     company: row.company,
-    designation: row.designation,
     phone: row.phone,
-    country: row.country,
-    city: row.city,
-    category: row.category,
-    source: row.source,
-    address: row.address,
-    consentEvidence: row.consent_evidence,
-    customFields: JSON.parse(row.custom_fields),
-    tags: JSON.parse(row.tags),
     subscriptionStatus: row.subscription_status,
-    consentSource: row.consent_source,
-    consentAt: row.consent_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
   };
 }
 
@@ -63,37 +48,14 @@ function recordActivity(database, actorUserId, action, entityType, entityId, des
     );
 }
 
-function normalizeTags(input) {
-  const source = Array.isArray(input) ? input : typeof input === "string" ? input.split(",") : [];
-  const tags = [
-    ...new Set(
-      source
-        .filter((tag) => typeof tag === "string")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    ),
-  ];
-
-  if (tags.length > 30 || tags.some((tag) => tag.length > 50)) {
-    return { error: "Use up to 30 tags, each no longer than 50 characters." };
-  }
-  return { tags };
-}
-
 export function validateContact(input, { requireCompanyAndPhone = false } = {}) {
   if (!input || typeof input !== "object") {
     return { ok: false, error: "Enter the contact details." };
   }
 
-  const firstName = typeof input.firstName === "string" ? input.firstName.trim() : "";
-  const lastName = typeof input.lastName === "string" ? input.lastName.trim() : "";
-  const fullName =
-    typeof input.fullName === "string" && input.fullName.trim()
-      ? input.fullName.trim()
-      : [firstName, lastName].filter(Boolean).join(" ");
+  const fullName = typeof input.fullName === "string" ? input.fullName.trim() : "";
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   const subscriptionStatus = input.subscriptionStatus || "pending";
-  const tagsResult = normalizeTags(input.tags);
 
   if (!fullName || fullName.length > 150) {
     return { ok: false, error: "Enter a contact name (up to 150 characters)." };
@@ -107,10 +69,6 @@ export function validateContact(input, { requireCompanyAndPhone = false } = {}) 
   if (!subscriptionStatuses.has(subscriptionStatus)) {
     return { ok: false, error: "Choose a valid subscription status." };
   }
-  if (tagsResult.error) {
-    return { ok: false, error: tagsResult.error };
-  }
-
   const consentSource =
     typeof input.consentSource === "string" ? input.consentSource.trim().slice(0, 255) : "";
   let consentAt = null;
@@ -133,21 +91,12 @@ export function validateContact(input, { requireCompanyAndPhone = false } = {}) 
 
   const textFields = [
     ["company", 150],
-    ["designation", 150],
     ["phone", 50],
-    ["country", 100],
-    ["city", 100],
-    ["category", 100],
-    ["source", 150],
-    ["address", 500],
     ["consentEvidence", 1000],
   ];
   const contact = {
     fullName,
-    firstName: firstName.slice(0, 75) || fullName.split(/\s+/)[0],
-    lastName: lastName.slice(0, 75) || fullName.split(/\s+/).slice(1).join(" "),
     email,
-    tags: tagsResult.tags,
     subscriptionStatus,
     consentSource: consentSource || null,
     consentAt,
@@ -169,34 +118,6 @@ export function validateContact(input, { requireCompanyAndPhone = false } = {}) 
   if (requireCompanyAndPhone && !contact.phone) {
     return { ok: false, error: "Enter a phone number." };
   }
-  let customFields = input.customFields || {};
-  if (typeof customFields === "string") {
-    try {
-      customFields = JSON.parse(customFields);
-    } catch {
-      return {
-        ok: false,
-        error: 'Enter custom fields as a JSON object, such as {"plan":"Gold"}.',
-      };
-    }
-  }
-  if (
-    !customFields ||
-    typeof customFields !== "object" ||
-    Array.isArray(customFields) ||
-    Object.keys(customFields).length > 30 ||
-    !Object.entries(customFields).every(
-      ([key, value]) =>
-        /^[a-zA-Z0-9_-]{1,40}$/.test(key) && typeof value === "string" && value.length <= 200,
-    )
-  ) {
-    return {
-      ok: false,
-      error: "Use up to 30 custom fields with short keys and text values up to 200 characters.",
-    };
-  }
-  contact.customFields = JSON.stringify(customFields);
-
   return { ok: true, contact };
 }
 
@@ -232,20 +153,16 @@ export function createContact(database, actorUserId, input) {
       database
         .prepare(
           `INSERT INTO contacts (
-            id, full_name, first_name, last_name, email, company, designation, phone, country,
-            city, category, tags, subscription_status, consent_source, consent_at,
-            source, address, consent_evidence, custom_fields,
-            created_at, updated_at
+            id, full_name, email, company, phone, subscription_status,
+            consent_source, consent_at, consent_evidence, created_at, updated_at
           ) VALUES (
-            @id, @fullName, @firstName, @lastName, @email, @company, @designation, @phone,
-            @country, @city, @category, @tags, @subscriptionStatus, @consentSource,
-            @consentAt, @source, @address, @consentEvidence, @customFields, @createdAt, @updatedAt
+            @id, @fullName, @email, @company, @phone, @subscriptionStatus,
+            @consentSource, @consentAt, @consentEvidence, @createdAt, @updatedAt
           )`,
         )
         .run({
           id,
           ...contact,
-          tags: JSON.stringify(contact.tags),
           createdAt: now,
           updatedAt: now,
         });
@@ -266,7 +183,12 @@ export function updateContact(database, actorUserId, id, input) {
   const current = database.prepare("SELECT * FROM contacts WHERE id = ?").get(id);
   if (!current) return { ok: false, error: "Contact not found." };
 
-  const validated = validateContact(input, {
+  const validated = validateContact({
+    ...input,
+    consentSource: input?.consentSource ?? current.consent_source,
+    consentAt: input?.consentAt ?? current.consent_at,
+    consentEvidence: input?.consentEvidence ?? current.consent_evidence,
+  }, {
     requireCompanyAndPhone: true,
   });
   if (!validated.ok) return validated;
@@ -304,30 +226,19 @@ export function updateContact(database, actorUserId, id, input) {
         .prepare(
           `UPDATE contacts SET
             full_name = @fullName,
-            first_name = @firstName,
-            last_name = @lastName,
             email = @email,
             company = @company,
-            designation = @designation,
             phone = @phone,
-            country = @country,
-            city = @city,
-            category = @category,
-            tags = @tags,
             subscription_status = @subscriptionStatus,
             consent_source = @consentSource,
             consent_at = @consentAt,
-            source = @source,
-            address = @address,
             consent_evidence = @consentEvidence,
-            custom_fields = @customFields,
             updated_at = @updatedAt
           WHERE id = @id`,
         )
         .run({
           id,
           ...contact,
-          tags: JSON.stringify(contact.tags),
           updatedAt: new Date().toISOString(),
         });
       recordActivity(database, actorUserId, "contact.updated", "contact", id, "Contact updated");
@@ -351,7 +262,7 @@ function contactFilters(filters = {}) {
 
   if (search) {
     const pattern = `%${search.slice(0, 100)}%`;
-    clauses.push("(full_name LIKE ? OR email LIKE ? OR company LIKE ? OR city LIKE ?)");
+    clauses.push("(full_name LIKE ? OR email LIKE ? OR company LIKE ? OR phone LIKE ?)");
     values.push(pattern, pattern, pattern, pattern);
   }
   if (status) {
@@ -370,10 +281,6 @@ function contactFilters(filters = {}) {
   if (typeof filters.company === "string" && filters.company.trim()) {
     clauses.push("company LIKE ?");
     values.push(`%${filters.company.trim().slice(0, 100)}%`);
-  }
-  if (typeof filters.category === "string" && filters.category.trim()) {
-    clauses.push("category = ? COLLATE NOCASE");
-    values.push(filters.category.trim().slice(0, 100));
   }
   if (filters.ids !== undefined) {
     if (
@@ -465,47 +372,6 @@ export function bulkDeleteContacts(database, actorUserId, ids) {
   });
 
   return { ok: true, deleted: remove.immediate() };
-}
-
-export function bulkAssignTags(database, actorUserId, ids, inputTags) {
-  if (
-    !Array.isArray(ids) ||
-    ids.length === 0 ||
-    ids.length > 5000 ||
-    ids.some((id) => typeof id !== "string")
-  ) {
-    return { ok: false, error: "Select between 1 and 5,000 contacts." };
-  }
-  const normalized = normalizeTags(inputTags);
-  if (normalized.error || normalized.tags.length === 0) {
-    return { ok: false, error: normalized.error || "Enter at least one tag." };
-  }
-
-  const update = database.transaction(() => {
-    const updateContactTags = database.prepare(
-      "UPDATE contacts SET tags = ?, updated_at = ? WHERE id = ?",
-    );
-    let updated = 0;
-    for (const id of new Set(ids)) {
-      const row = database.prepare("SELECT tags FROM contacts WHERE id = ?").get(id);
-      if (!row) continue;
-      const tags = [...new Set([...JSON.parse(row.tags), ...normalized.tags])];
-      updated += updateContactTags.run(JSON.stringify(tags), new Date().toISOString(), id).changes;
-    }
-    if (updated) {
-      recordActivity(
-        database,
-        actorUserId,
-        "contacts.tagged",
-        "contacts",
-        null,
-        `Tags assigned to ${updated} contacts`,
-      );
-    }
-    return updated;
-  });
-
-  return { ok: true, updated: update.immediate() };
 }
 
 export function getDashboardSummary(database) {
@@ -769,35 +635,17 @@ function contactExportRows(database, filters = {}) {
   if (filtered.error) return { ok: false, error: filtered.error };
   const rows = database
     .prepare(
-      `SELECT full_name, first_name, last_name, email, company, designation, phone, country,
-        city, category, tags, subscription_status, consent_source, consent_at,
-        source, address, consent_evidence, custom_fields,
-        created_at, updated_at
+      `SELECT full_name, email, company, phone, subscription_status
        FROM contacts ${filtered.where}
        ORDER BY created_at DESC`,
     )
     .all(...filtered.values);
   const columns = [
     ["Full Name", "full_name"],
-    ["First Name", "first_name"],
-    ["Last Name", "last_name"],
     ["Email", "email"],
     ["Company", "company"],
-    ["Designation", "designation"],
     ["Phone", "phone"],
-    ["Country", "country"],
-    ["City", "city"],
-    ["Category", "category"],
-    ["Source", "source"],
-    ["Address", "address"],
-    ["Custom Fields", "custom_fields"],
-    ["Tags", "tags"],
     ["Subscription Status", "subscription_status"],
-    ["Consent Source", "consent_source"],
-    ["Consent Date", "consent_at"],
-    ["Consent Evidence", "consent_evidence"],
-    ["Date Added", "created_at"],
-    ["Last Updated", "updated_at"],
   ];
   return { ok: true, rows, columns };
 }
@@ -814,9 +662,7 @@ export function exportContactsCsv(database, filters = {}) {
     dataset.columns.map(([label]) => escapeCsv(label)).join(","),
     ...dataset.rows.map((row) =>
       dataset.columns
-        .map(([, field]) =>
-          escapeCsv(field === "tags" ? JSON.parse(row[field]).join(", ") : row[field]),
-        )
+        .map(([, field]) => escapeCsv(row[field]))
         .join(","),
     ),
   ].join("\r\n");
@@ -858,9 +704,7 @@ export async function exportContacts(database, filters = {}, format = "csv") {
       Object.fromEntries(
         dataset.columns.map(([, key]) => [
           key,
-          safeCell(key === "tags"
-            ? JSON.parse(row[key]).join(", ")
-            : row[key]),
+          safeCell(row[key]),
         ]),
       ),
     );
@@ -874,45 +718,6 @@ export async function exportContacts(database, filters = {}, format = "csv") {
       base64: Buffer.from(await workbook.xlsx.writeBuffer()).toString("base64"),
     },
   };
-}
-
-export function bulkAssignCategory(database, actorUserId, ids, inputCategory) {
-  if (
-    !Array.isArray(ids) ||
-    ids.length === 0 ||
-    ids.length > 5000 ||
-    ids.some((id) => typeof id !== "string")
-  ) {
-    return { ok: false, error: "Select between 1 and 5,000 contacts." };
-  }
-  const category =
-    typeof inputCategory === "string" ? inputCategory.trim() : "";
-  if (category.length > 100) {
-    return { ok: false, error: "Categories can be up to 100 characters." };
-  }
-
-  const update = database.transaction(() => {
-    const statement = database.prepare(
-      "UPDATE contacts SET category = ?, updated_at = ? WHERE id = ?",
-    );
-    const now = new Date().toISOString();
-    let updated = 0;
-    for (const id of new Set(ids)) {
-      updated += statement.run(category, now, id).changes;
-    }
-    if (updated) {
-      recordActivity(
-        database,
-        actorUserId,
-        "contacts.category_updated",
-        "contacts",
-        null,
-        `Category updated for ${updated} contacts`,
-      );
-    }
-    return updated;
-  });
-  return { ok: true, updated: update.immediate() };
 }
 
 export function transferContacts(database, actor, { ids, destination, source, move = false } = {}) {

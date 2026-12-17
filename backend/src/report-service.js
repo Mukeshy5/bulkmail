@@ -200,7 +200,7 @@ export function report(db, input) {
   } else {
     const queries = {
       contacts:
-        'SELECT full_name, email, company, country, subscription_status, created_at FROM contacts WHERE ' +
+        'SELECT full_name, email, company, phone, subscription_status, created_at FROM contacts WHERE ' +
         condition('created_at'),
       lists:
         'SELECT l.name, l.description, l.created_at, (SELECT count(*) FROM contact_list_members m WHERE m.list_id = l.id) AS contacts FROM contact_lists l WHERE ' +

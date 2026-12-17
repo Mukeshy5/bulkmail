@@ -28,7 +28,6 @@ export const variables = [
   ['email', 'Email'],
   ['company', 'Company'],
   ['phone', 'Phone'],
-  ['country', 'Country'],
   ['unsubscribe_url', 'Unsubscribe URL'],
   ['current_date', 'Current date'],
 ];

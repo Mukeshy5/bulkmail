@@ -38,7 +38,7 @@ const kinds = [
   'customer_update',
   'transactional',
 ];
-const stages = ['Details', 'Audience', 'Sender', 'Design', 'Review', 'Send'];
+const stages = ['Audience', 'Message', 'Review'];
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const timezones = [
   ...new Set([zone, 'UTC', ...Intl.supportedValuesOf('timeZone')]),
@@ -112,7 +112,7 @@ export default function Campaigns({
         if (active)
           setResources({
             lists: lists.lists,
-            segments: segments.segments,
+            segments: segments.segments.filter((segment) => segment.compatible),
             templates: templates.templates,
             smtp: smtp.accounts.filter((account) => account.isEnabled),
           });
@@ -303,6 +303,7 @@ export default function Campaigns({
             refresh();
             setSelected(campaign);
           }}
+          onEditTemplate={(id) => navigate('builder', id)}
         />
       )}
       {selected && resources && (
@@ -321,7 +322,7 @@ export default function Campaigns({
   );
 }
 
-function Draft({ draft, resources, onClose, onSaved }) {
+function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
   const [step, setStep] = useState(0);
   const [form, setForm] = useState({
     ...empty,
@@ -343,19 +344,24 @@ function Draft({ draft, resources, onClose, onSaved }) {
       const source = resources.templates.find(
         (item) => item.id === previous.templateId,
       );
-      if (
-        key === 'templateId' &&
-        previous.customHtml &&
-        (previous.customHtml === draft.customHtml ||
-          previous.customHtml === source?.htmlBody)
-      ) {
+      if (key === 'templateId') {
         const nextTemplate = resources.templates.find(
           (item) => item.id === value,
         );
+        const keepCustomHtml =
+          previous.customHtml &&
+          previous.customHtml !== draft.customHtml &&
+          previous.customHtml !== source?.htmlBody;
         return {
           ...previous,
           templateId: value,
-          customHtml: nextTemplate?.htmlBody || '',
+          subject:
+            !previous.subject || previous.subject === source?.subject
+              ? nextTemplate?.subject || previous.subject
+              : previous.subject,
+          customHtml: keepCustomHtml
+            ? previous.customHtml
+            : nextTemplate?.htmlBody || '',
         };
       }
       return { ...previous, [key]: value };
@@ -400,15 +406,15 @@ function Draft({ draft, resources, onClose, onSaved }) {
 
   async function save() {
     setError('');
-    if (!form.name.trim()) {
-      setStep(0);
-      setError('Enter a campaign name.');
-      return;
-    }
     setBusy(true);
     try {
       const input = {
         ...form,
+        name:
+          form.name.trim() ||
+          (form.subject.trim()
+            ? `Campaign: ${form.subject.trim()}`.slice(0, 150)
+            : 'Untitled campaign'),
         exclusions: exclusions.split(/[\s,]+/).filter(Boolean),
       };
       const result = draft.id
@@ -416,8 +422,10 @@ function Draft({ draft, resources, onClose, onSaved }) {
         : await window.bulkMail.campaigns.create(input);
       if (!result.ok) throw new Error(result.error);
       onSaved(result.campaign);
+      return result.campaign;
     } catch (cause) {
       setError(cause.message);
+      return null;
     } finally {
       setBusy(false);
     }
@@ -446,30 +454,11 @@ function Draft({ draft, resources, onClose, onSaved }) {
         className="studio-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (step < 4) setStep(step + 1);
+          if (step < 2) setStep(step + 1);
           else save();
         }}
       >
         {step === 0 && (
-          <>
-            <Field label="Campaign name">
-              <input required maxLength={150} {...text('name')} />
-            </Field>
-            <Field label="Campaign type">
-              <select {...text('campaignType')}>
-                {kinds.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {kind.replaceAll('_', ' ')}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Description" wide>
-              <textarea maxLength={1000} {...text('description')} />
-            </Field>
-          </>
-        )}
-        {step === 1 && (
           <>
             <fieldset>
               <legend>Contact lists</legend>
@@ -503,7 +492,7 @@ function Draft({ draft, resources, onClose, onSaved }) {
                   type="search"
                   value={contactSearch}
                   onChange={(e) => setContactSearch(e.target.value)}
-                  placeholder="Search by name, email, company, or city"
+                  placeholder="Search by name, email, phone, or company"
                 />
               </Field>
               <p className="studio-muted">
@@ -543,55 +532,48 @@ function Draft({ draft, resources, onClose, onSaved }) {
                 <p className="studio-empty">No subscribed contacts found.</p>
               )}
             </section>
-            <Field label="Saved segment">
-              <select {...text('segmentId')}>
-                <option value="">No segment</option>
-                {resources.segments.map((segment) => (
-                  <option key={segment.id} value={segment.id}>
-                    {segment.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Exclude email addresses" wide>
-              <textarea
-                value={exclusions}
-                onChange={(e) => setExclusions(e.target.value)}
-                placeholder="One address per line"
-              />
-            </Field>
+            <details className="studio-wide rounded-lg border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">
+                Advanced audience and campaign settings
+              </summary>
+              <div className="studio-form mt-3">
+                <Field label="Saved segment">
+                  <select {...text('segmentId')}>
+                    <option value="">No segment</option>
+                    {resources.segments.map((segment) => (
+                      <option key={segment.id} value={segment.id}>
+                        {segment.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Exclude email addresses" wide>
+                  <textarea
+                    value={exclusions}
+                    onChange={(e) => setExclusions(e.target.value)}
+                    placeholder="One address per line"
+                  />
+                </Field>
+                <Field label="Campaign name">
+                  <input maxLength={150} {...text('name')} />
+                </Field>
+                <Field label="Campaign type">
+                  <select {...text('campaignType')}>
+                    {kinds.map((kind) => (
+                      <option key={kind} value={kind}>
+                        {kind.replaceAll('_', ' ')}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Description" wide>
+                  <textarea maxLength={1000} {...text('description')} />
+                </Field>
+              </div>
+            </details>
           </>
         )}
-        {step === 2 && (
-          <>
-            <Field label="SMTP account">
-              <select {...text('smtpAccountId')}>
-                <option value="">Use default</option>
-                {resources.smtp.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} · {item.connectionStatus}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Sender name">
-              <input maxLength={150} {...text('senderName')} />
-            </Field>
-            <Field label="Sender email">
-              <input type="email" maxLength={254} {...text('senderEmail')} />
-            </Field>
-            <Field label="Reply-to email">
-              <input type="email" maxLength={254} {...text('replyToEmail')} />
-            </Field>
-            <Field label="Subject" wide>
-              <input maxLength={200} {...text('subject')} />
-            </Field>
-            <Field label="Preview text" wide>
-              <input maxLength={250} {...text('previewText')} />
-            </Field>
-          </>
-        )}
-        {step === 3 && (
+        {step === 1 && (
           <>
             <Field label="Email template">
               <select {...text('templateId')}>
@@ -603,33 +585,94 @@ function Draft({ draft, resources, onClose, onSaved }) {
                 ))}
               </select>
             </Field>
-            <Field label="Import HTML">
-              <input
-                type="file"
-                accept=".html,.htm,text/html"
-                onChange={async (e) => {
-                  const file = e.target.files[0];
-                  if (file && file.size <= 500000)
-                    set('customHtml', await file.text());
-                  else if (file) setError('HTML can be up to 500 KB.');
-                }}
-              />
+            {template && (
+              <div className="studio-wide flex flex-wrap items-center gap-3">
+                <Action
+                  disabled={busy}
+                  onClick={async () => {
+                    const saved = await save();
+                    if (saved) onEditTemplate(template.id);
+                  }}
+                >
+                  Edit template in Template Studio
+                </Action>
+                <span className="studio-muted">
+                  Your campaign draft is saved before opening the editor.
+                </span>
+              </div>
+            )}
+            <Field label="Subject">
+              <input required maxLength={200} {...text('subject')} />
             </Field>
-            <Field label="Custom HTML (overrides template)" wide>
-              <textarea rows={7} maxLength={512000} {...text('customHtml')} />
+            <Field label="SMTP account">
+              <select {...text('smtpAccountId')}>
+                <option value="">Use default</option>
+                {resources.smtp.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.connectionStatus}
+                  </option>
+                ))}
+              </select>
             </Field>
+            <details className="studio-wide rounded-lg border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">
+                Advanced sender and content options
+              </summary>
+              <div className="studio-form mt-3">
+                <Field label="Sender name">
+                  <input maxLength={150} {...text('senderName')} />
+                </Field>
+                <Field label="Sender email">
+                  <input
+                    type="email"
+                    maxLength={254}
+                    {...text('senderEmail')}
+                  />
+                </Field>
+                <Field label="Reply-to email">
+                  <input
+                    type="email"
+                    maxLength={254}
+                    {...text('replyToEmail')}
+                  />
+                </Field>
+                <Field label="Preview text">
+                  <input maxLength={250} {...text('previewText')} />
+                </Field>
+                <Field label="Import HTML">
+                  <input
+                    type="file"
+                    accept=".html,.htm,text/html"
+                    onChange={async (e) => {
+                      const file = e.target.files[0];
+                      if (file && file.size <= 500000)
+                        set('customHtml', await file.text());
+                      else if (file) setError('HTML can be up to 500 KB.');
+                    }}
+                  />
+                </Field>
+                <Field label="Edit campaign HTML" wide>
+                  <textarea
+                    rows={7}
+                    maxLength={512000}
+                    {...text('customHtml')}
+                  />
+                </Field>
+              </div>
+            </details>
           </>
         )}
-        {step >= 4 && (
+        {step === 2 && (
           <div className="studio-wide">
             <p>
-              {form.name || 'Untitled campaign'} · {form.listIds.length}{' '}
-              selected lists · {form.contactIds.length} individuals
+              {form.name || form.subject || 'Campaign'} · {form.listIds.length}{' '}
+              lists · {form.contactIds.length} individual contacts
               {form.segmentId && ' · 1 segment'}
             </p>
+            <p className="studio-muted">Subject: {form.subject || 'Not set'}</p>
             <p className="studio-muted">
-              Save the draft to check subscriber eligibility and sender
-              settings, send a test, or schedule a campaign.
+              Review the message, then save it to check eligible recipients and
+              send.
             </p>
             {(form.customHtml || template) && (
               <EmailPreviewFrame
@@ -647,7 +690,7 @@ function Draft({ draft, resources, onClose, onSaved }) {
             Save draft
           </Action>
           <Action primary type="submit" disabled={busy}>
-            {step >= 4 ? 'Save & review' : 'Continue'}
+            {step === 2 ? 'Save & review' : 'Continue'}
           </Action>
         </div>
       </form>
@@ -708,40 +751,7 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
                 {issue}
               </p>
             ))}
-            <div className="studio-filters">
-              <Field label="Scheduled date and time">
-                <input
-                  type="datetime-local"
-                  value={localDate}
-                  onChange={(e) => setLocalDate(e.target.value)}
-                />
-              </Field>
-              <Field label="Time zone">
-                <select
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                >
-                  {timezones.map((item) => (
-                    <option key={item}>{item}</option>
-                  ))}
-                </select>
-              </Field>
-            </div>
             <div className="studio-actions">
-              <Action disabled={busy} onClick={() => run('sendTest', row.id)}>
-                Send test to my email
-              </Action>
-              <Action
-                disabled={
-                  busy ||
-                  !localDate ||
-                  !review.data ||
-                  review.data.issues.length > 0
-                }
-                onClick={() => run('plan', { id: row.id, localDate, timezone })}
-              >
-                {row.status === 'scheduled' ? 'Update schedule' : 'Schedule'}
-              </Action>
               <Action
                 primary
                 disabled={busy || !review.data || review.data.issues.length > 0}
@@ -756,6 +766,55 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
                 Send now
               </Action>
             </div>
+            <details className="mt-4 rounded-lg border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">
+                Advanced: send a test or schedule
+              </summary>
+              <div className="mt-3 space-y-4">
+                <div className="studio-filters">
+                  <Field label="Scheduled date and time">
+                    <input
+                      type="datetime-local"
+                      value={localDate}
+                      onChange={(e) => setLocalDate(e.target.value)}
+                    />
+                  </Field>
+                  <Field label="Time zone">
+                    <select
+                      value={timezone}
+                      onChange={(e) => setTimezone(e.target.value)}
+                    >
+                      {timezones.map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                <div className="studio-actions">
+                  <Action
+                    disabled={busy}
+                    onClick={() => run('sendTest', row.id)}
+                  >
+                    Send test to my email
+                  </Action>
+                  <Action
+                    disabled={
+                      busy ||
+                      !localDate ||
+                      !review.data ||
+                      review.data.issues.length > 0
+                    }
+                    onClick={() =>
+                      run('plan', { id: row.id, localDate, timezone })
+                    }
+                  >
+                    {row.status === 'scheduled'
+                      ? 'Update schedule'
+                      : 'Schedule'}
+                  </Action>
+                </div>
+              </div>
+            </details>
           </>
         )}
         <ErrorText text={error} />

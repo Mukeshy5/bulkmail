@@ -14,17 +14,20 @@ const nowIso = () => new Date().toISOString();
 const problem = (error) => ({ ok: false, error });
 
 export function personalize(source, contact, unsubscribe, html = false) {
+  const nameParts = (contact.full_name || '').trim().split(/\s+/).filter(Boolean);
+  const firstName = nameParts[0] || '';
+  const lastName = nameParts.slice(1).join(' ');
   const fields = {
-    name: contact.full_name || contact.first_name || 'there',
-    first_name: 'there',
-    last_name: '',
-    full_name: 'there',
-    email: '',
-    company: '',
+    name: contact.full_name || 'there',
+    first_name: firstName || 'there',
+    last_name: lastName,
+    full_name: contact.full_name || 'there',
+    email: contact.email || '',
+    company: contact.company || '',
     designation: '',
     country: '',
     city: '',
-    phone: '',
+    phone: contact.phone || '',
     current_date: new Date().toLocaleDateString('en-CA'),
     unsubscribe_url: unsubscribe,
   };
@@ -35,7 +38,11 @@ export function personalize(source, contact, unsubscribe, html = false) {
       if (!Object.hasOwn(fields, name)) return match;
       const contactValue =
         name === 'name'
-          ? contact.full_name || contact.first_name
+          ? contact.full_name
+          : name === 'first_name'
+            ? firstName
+            : name === 'last_name'
+              ? lastName
           : contact[name];
       const value =
         (name === 'unsubscribe_url' ? unsubscribe : contactValue) ||

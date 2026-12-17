@@ -5,7 +5,6 @@ import {
   PageHeading,
   StatusBadge,
   useToast,
-  formatDate,
 } from './ui.jsx';
 import {
   Action,
@@ -24,19 +23,11 @@ const statusOptions = [
 ];
 const importFields = [
   ['fullName', 'Full Name'],
-  ['firstName', 'First Name'],
-  ['lastName', 'Last Name'],
   ['email', 'Email'],
   ['company', 'Company'],
-  ['designation', 'Designation'],
   ['phone', 'Phone'],
-  ['country', 'Country'],
-  ['city', 'City'],
-  ['category', 'Category'],
-  ['tags', 'Tags'],
-  ['address', 'Address'],
-  ['source', 'Contact Source'],
-  ['customFields', 'Custom Fields (JSON)'],
+];
+const consentImportFields = [
   ['consentSource', 'Consent Source'],
   ['consentAt', 'Consent Date'],
   ['consentEvidence', 'Consent Evidence'],
@@ -62,8 +53,6 @@ export default function Contacts({ canEdit, initialAction }) {
   const [appliedStatus, setAppliedStatus] = useState('all');
   const [company, setCompany] = useState('');
   const [appliedCompany, setAppliedCompany] = useState('');
-  const [category, setCategory] = useState('');
-  const [appliedCategory, setAppliedCategory] = useState('');
   const [sortBy, setSortBy] = useState('added');
   const [sortOrder, setSortOrder] = useState('desc');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -84,7 +73,6 @@ export default function Contacts({ canEdit, initialAction }) {
         search: appliedSearch,
         status: appliedStatus,
         company: appliedCompany,
-        category: appliedCategory,
         sortBy,
         sortOrder,
         page,
@@ -116,7 +104,6 @@ export default function Contacts({ canEdit, initialAction }) {
     appliedSearch,
     appliedStatus,
     appliedCompany,
-    appliedCategory,
     sortBy,
     sortOrder,
     page,
@@ -172,7 +159,6 @@ export default function Contacts({ canEdit, initialAction }) {
     setAppliedSearch(search.trim());
     setAppliedStatus(status);
     setAppliedCompany(company.trim());
-    setAppliedCategory(category.trim());
     setPage(1);
   }
 
@@ -224,7 +210,6 @@ export default function Contacts({ canEdit, initialAction }) {
               search: appliedSearch,
               status: appliedStatus,
               company: appliedCompany,
-              category: appliedCategory,
               listId,
             },
         format,
@@ -298,7 +283,6 @@ export default function Contacts({ canEdit, initialAction }) {
         search: appliedSearch,
         status: appliedStatus,
         company: appliedCompany,
-        category: appliedCategory,
         listId,
       });
       if (!result.ok) {
@@ -310,50 +294,6 @@ export default function Contacts({ canEdit, initialAction }) {
     } catch (cause) {
       showToast(
         cause instanceof Error ? cause.message : 'Could not select contacts.',
-        'error',
-      );
-    }
-  }
-
-  async function bulkTag() {
-    const tags = window.prompt('Enter tags separated by commas:');
-    if (!tags?.trim()) return;
-    try {
-      const result = await window.bulkMail.contacts.bulkAssignTags(
-        [...selectedIds],
-        tags,
-      );
-      if (!result.ok) {
-        showToast(result.error, 'error');
-        return;
-      }
-      showToast(`Tags assigned to ${result.updated} contacts.`);
-      setReload((value) => value + 1);
-    } catch (cause) {
-      showToast(
-        cause instanceof Error ? cause.message : 'Tag assignment failed.',
-        'error',
-      );
-    }
-  }
-
-  async function bulkCategory() {
-    const category = window.prompt('Enter a category (leave blank to clear):');
-    if (category === null) return;
-    try {
-      const result = await window.bulkMail.contacts.bulkCategory(
-        [...selectedIds],
-        category,
-      );
-      if (!result.ok) {
-        showToast(result.error, 'error');
-        return;
-      }
-      showToast(`Category updated for ${result.updated} contacts.`);
-      setReload((value) => value + 1);
-    } catch (cause) {
-      showToast(
-        cause instanceof Error ? cause.message : 'Category update failed.',
         'error',
       );
     }
@@ -453,7 +393,7 @@ export default function Contacts({ canEdit, initialAction }) {
             Search contacts
             <input
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-slate-800 outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
-              placeholder="Name, email, company or city"
+              placeholder="Name, email, phone or company"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -480,15 +420,6 @@ export default function Contacts({ canEdit, initialAction }) {
               value={company}
               onChange={(event) => setCompany(event.target.value)}
               placeholder="Any company"
-            />
-          </label>
-          <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Category
-            <input
-              className="mt-1.5 w-40 rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-slate-800"
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-              placeholder="Any category"
             />
           </label>
           <Field label="Contact list">
@@ -584,20 +515,6 @@ export default function Contacts({ canEdit, initialAction }) {
               Update selected
             </Action>
             <button
-              className="rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"
-              type="button"
-              onClick={bulkTag}
-            >
-              Assign tags
-            </button>
-            <button
-              className="rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"
-              type="button"
-              onClick={bulkCategory}
-            >
-              Assign category
-            </button>
-            <button
               className="rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-50"
               type="button"
               onClick={bulkDelete}
@@ -613,7 +530,7 @@ export default function Contacts({ canEdit, initialAction }) {
           </p>
         )}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1120px] text-left text-sm">
+          <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 {canEdit && (
@@ -629,14 +546,21 @@ export default function Contacts({ canEdit, initialAction }) {
                     />
                   </th>
                 )}
-                <th className="px-4 py-3">Contact ID</th>
                 <SortHeader
-                  label="Name / email"
+                  label="Name"
                   value="name"
                   active={sortBy === 'name'}
                   direction={sortOrder}
                   onSort={toggleSort}
                 />
+                <SortHeader
+                  label="Email"
+                  value="email"
+                  active={sortBy === 'email'}
+                  direction={sortOrder}
+                  onSort={toggleSort}
+                />
+                <th className="px-4 py-3">Phone</th>
                 <SortHeader
                   label="Company"
                   value="company"
@@ -644,20 +568,10 @@ export default function Contacts({ canEdit, initialAction }) {
                   direction={sortOrder}
                   onSort={toggleSort}
                 />
-                <th className="px-4 py-3">Location</th>
-                <th className="px-4 py-3">Category</th>
                 <SortHeader
-                  label="Status"
+                  label="Subscription status"
                   value="status"
                   active={sortBy === 'status'}
-                  direction={sortOrder}
-                  onSort={toggleSort}
-                />
-                <th className="px-4 py-3">Tags</th>
-                <SortHeader
-                  label="Created"
-                  value="added"
-                  active={sortBy === 'added'}
                   direction={sortOrder}
                   onSort={toggleSort}
                 />
@@ -669,7 +583,7 @@ export default function Contacts({ canEdit, initialAction }) {
                 <tr>
                   <td
                     className="px-4 py-12 text-center text-sm text-slate-500"
-                    colSpan={canEdit ? 10 : 9}
+                    colSpan={canEdit ? 7 : 6}
                   >
                     Loading contacts…
                   </td>
@@ -691,50 +605,20 @@ export default function Contacts({ canEdit, initialAction }) {
                         />
                       </td>
                     )}
-                    <td
-                      className="px-4 py-3 font-mono text-xs text-slate-500"
-                      title={contact.id}
-                    >
-                      {contact.id.slice(0, 8)}
-                    </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">
                         {contact.fullName}
                       </div>
-                      <div className="mt-0.5 text-xs text-slate-500">
-                        {contact.email}
-                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      {contact.company || '—'}
+                      {contact.email}
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      {contact.city || contact.country || '—'}
+                      {contact.phone || '—'}
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {contact.category || '—'}
-                    </td>
+                    <td className="px-4 py-3">{contact.company || '—'}</td>
                     <td className="px-4 py-3">
                       <StatusBadge status={contact.subscriptionStatus} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {contact.tags.length ? (
-                          contact.tags.map((tag) => (
-                            <span
-                              className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600"
-                              key={tag}
-                            >
-                              {tag}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {formatDate(contact.createdAt)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-2">
@@ -771,7 +655,7 @@ export default function Contacts({ canEdit, initialAction }) {
                 <tr>
                   <td
                     className="px-4 py-14 text-center text-sm text-slate-500"
-                    colSpan={canEdit ? 10 : 9}
+                    colSpan={canEdit ? 7 : 6}
                   >
                     <p className="font-medium text-slate-700">
                       No contacts found
@@ -943,23 +827,8 @@ function ContactEditor({ contact, onClose, onSaved }) {
     fullName: contact?.fullName || '',
     email: contact?.email || '',
     company: contact?.company || '',
-    designation: contact?.designation || '',
     phone: contact?.phone || '',
-    country: contact?.country || '',
-    city: contact?.city || '',
-    category: contact?.category || '',
-    source: contact?.source || '',
-    address: contact?.address || '',
-    consentEvidence: contact?.consentEvidence || '',
-    customFields: contact?.customFields
-      ? JSON.stringify(contact.customFields)
-      : '',
-    tags: contact?.tags?.join(', ') || '',
     subscriptionStatus: contact?.subscriptionStatus || 'pending',
-    consentSource: contact?.consentSource || '',
-    consentAt: contact?.consentAt
-      ? new Date(contact.consentAt).toISOString().slice(0, 10)
-      : '',
   }));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -974,7 +843,7 @@ function ContactEditor({ contact, onClose, onSaved }) {
     if (!event.currentTarget.reportValidity()) return;
     setBusy(true);
     try {
-      const result = contact
+      const result = contact?.id
         ? await window.bulkMail.contacts.update(contact.id, form)
         : await window.bulkMail.contacts.create(form);
       if (!result.ok) {
@@ -993,10 +862,13 @@ function ContactEditor({ contact, onClose, onSaved }) {
 
   const inputClass =
     'mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100';
+  const editableStatuses = statusOptions.filter(
+    ([value]) => value !== 'subscribed' || Boolean(contact?.id),
+  );
 
   return (
     <Modal
-      title={contact ? 'Edit contact' : 'Add contact'}
+      title={contact?.id ? 'Edit contact' : 'Add contact'}
       eyebrow="Contact record"
       onClose={onClose}
       size="max-w-2xl"
@@ -1039,16 +911,6 @@ function ContactEditor({ contact, onClose, onSaved }) {
             />
           </label>
           <label className="text-sm font-medium text-slate-700">
-            Designation
-            <input
-              className={inputClass}
-              name="designation"
-              maxLength={150}
-              value={form.designation}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
             Phone number
             <input
               className={inputClass}
@@ -1061,65 +923,6 @@ function ContactEditor({ contact, onClose, onSaved }) {
             />
           </label>
           <label className="text-sm font-medium text-slate-700">
-            Country
-            <input
-              className={inputClass}
-              name="country"
-              maxLength={100}
-              value={form.country}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            City
-            <input
-              className={inputClass}
-              name="city"
-              maxLength={100}
-              value={form.city}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Category
-            <input
-              className={inputClass}
-              name="category"
-              maxLength={100}
-              value={form.category}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Contact source
-            <input
-              className={inputClass}
-              name="source"
-              maxLength={150}
-              value={form.source}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700 sm:col-span-2">
-            Address
-            <input
-              className={inputClass}
-              name="address"
-              maxLength={500}
-              value={form.address}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Tags (comma-separated)
-            <input
-              className={inputClass}
-              name="tags"
-              value={form.tags}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
             Subscription status
             <select
               className={inputClass}
@@ -1127,59 +930,17 @@ function ContactEditor({ contact, onClose, onSaved }) {
               value={form.subscriptionStatus}
               onChange={update}
             >
-              {statusOptions.map(([value, label]) => (
+              {editableStatuses.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
             </select>
           </label>
-          <label className="text-sm font-medium text-slate-700">
-            Consent source
-            <input
-              className={inputClass}
-              name="consentSource"
-              maxLength={255}
-              value={form.consentSource}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Consent date
-            <input
-              className={inputClass}
-              name="consentAt"
-              type="date"
-              value={form.consentAt}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700 sm:col-span-2">
-            Consent evidence
-            <textarea
-              className={inputClass}
-              name="consentEvidence"
-              maxLength={1000}
-              rows={2}
-              value={form.consentEvidence}
-              onChange={update}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700 sm:col-span-2">
-            Custom fields (JSON object)
-            <textarea
-              className={inputClass}
-              name="customFields"
-              rows={3}
-              value={form.customFields}
-              onChange={update}
-              placeholder='{"plan":"Gold"}'
-            />
-          </label>
         </div>
         <p className="mt-2 text-xs text-slate-500">
-          New contacts default to Pending consent. Subscription and consent
-          records are preserved when editing a contact.
+          New contacts start as Pending consent. A contact can be marked
+          Subscribed only when consent has been recorded.
         </p>
         <p className="mt-3 min-h-5 text-sm text-rose-600" role="alert">
           {error}
@@ -1197,7 +958,7 @@ function ContactEditor({ contact, onClose, onSaved }) {
             type="submit"
             disabled={busy}
           >
-            {busy ? 'Saving…' : contact ? 'Save changes' : 'Add contact'}
+            {busy ? 'Saving…' : contact?.id ? 'Save changes' : 'Add contact'}
           </button>
         </div>
       </form>
@@ -1207,30 +968,11 @@ function ContactEditor({ contact, onClose, onSaved }) {
 
 function ContactDetails({ contact, onClose }) {
   const details = [
+    ['Name', contact.fullName],
     ['Email', contact.email],
-    ['First name', contact.firstName],
-    ['Last name', contact.lastName],
     ['Company', contact.company],
-    ['Designation', contact.designation],
     ['Phone', contact.phone],
-    ['Country', contact.country],
-    ['City', contact.city],
-    ['Category', contact.category],
-    ['Contact source', contact.source],
-    ['Address', contact.address],
-    [
-      'Custom fields',
-      Object.entries(contact.customFields || {})
-        .map(([key, value]) => key + ' = ' + value)
-        .join(', '),
-    ],
-    ['Tags', contact.tags.join(', ')],
-    ['Status', contact.subscriptionStatus],
-    ['Consent source', contact.consentSource],
-    ['Consent evidence', contact.consentEvidence],
-    ['Consent recorded', formatDate(contact.consentAt)],
-    ['Date added', formatDate(contact.createdAt)],
-    ['Last updated', formatDate(contact.updatedAt)],
+    ['Subscription status', contact.subscriptionStatus],
   ];
 
   return (
@@ -1304,7 +1046,7 @@ function ImportContacts({ onClose, onImported, listId, lists }) {
       setPreview(result);
       setMapping(
         Object.fromEntries(
-          importFields.map(([field]) => [
+          [...importFields, ...consentImportFields].map(([field]) => [
             field,
             suggestHeader(field, result.headers),
           ]),
@@ -1441,29 +1183,37 @@ function ImportContacts({ onClose, onImported, listId, lists }) {
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {importFields.map(([field, label]) => (
-              <label
-                className="text-xs font-semibold text-slate-600"
+              <ImportMapping
                 key={field}
-              >
-                {label}
-                {field === 'email' || field === 'fullName' ? ' *' : ''}
-                <select
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal"
-                  value={mapping[field] || ''}
-                  onChange={(event) =>
-                    setMapping({ ...mapping, [field]: event.target.value })
-                  }
-                >
-                  <option value="">Do not map</option>
-                  {preview.headers.map((header) => (
-                    <option key={header} value={header}>
-                      {header}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                field={field}
+                label={label}
+                mapping={mapping}
+                headers={preview.headers}
+                setMapping={setMapping}
+              />
             ))}
           </div>
+          <details className="mt-4 rounded-lg border border-slate-200 p-3">
+            <summary className="cursor-pointer text-sm font-medium text-slate-700">
+              Optional internal consent proof
+            </summary>
+            <p className="mt-2 text-xs text-slate-500">
+              Imported contacts remain Pending. Mapping proof lets eligible
+              contacts be marked Subscribed later.
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {consentImportFields.map(([field, label]) => (
+                <ImportMapping
+                  key={field}
+                  field={field}
+                  label={label}
+                  mapping={mapping}
+                  headers={preview.headers}
+                  setMapping={setMapping}
+                />
+              ))}
+            </div>
+          </details>
           <div className="mt-4 max-h-56 overflow-auto rounded-lg border border-slate-200">
             <table className="w-full min-w-max text-left text-xs">
               <thead className="sticky top-0 bg-slate-50">
@@ -1517,22 +1267,35 @@ function ImportContacts({ onClose, onImported, listId, lists }) {
   );
 }
 
+function ImportMapping({ field, label, mapping, headers, setMapping }) {
+  return (
+    <label className="text-xs font-semibold text-slate-600">
+      {label}
+      {field === 'email' || field === 'fullName' ? ' *' : ''}
+      <select
+        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-normal"
+        value={mapping[field] || ''}
+        onChange={(event) =>
+          setMapping({ ...mapping, [field]: event.target.value })
+        }
+      >
+        <option value="">Do not map</option>
+        {headers.map((header) => (
+          <option key={header} value={header}>
+            {header}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function suggestHeader(field, headers) {
   const aliases = {
     fullName: ['fullname', 'name', 'contactname'],
-    firstName: ['firstname', 'givenname'],
-    lastName: ['lastname', 'surname', 'familyname'],
     email: ['email', 'emailaddress', 'emailid'],
     company: ['company', 'companyname', 'organisation', 'organization'],
-    designation: ['designation', 'jobtitle', 'title', 'position'],
     phone: ['phone', 'phonenumber', 'mobile', 'telephone'],
-    country: ['country'],
-    city: ['city'],
-    category: ['category'],
-    tags: ['tags', 'tag'],
-    address: ['address', 'streetaddress'],
-    source: ['source', 'contactsource'],
-    customFields: ['customfields', 'customfieldsjson'],
     consentSource: ['consentsource'],
     consentAt: ['consentdate', 'consentat'],
     consentEvidence: ['consentevidence'],

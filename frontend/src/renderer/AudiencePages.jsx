@@ -19,22 +19,22 @@ const conditions = {
   lt: 'Less than',
 };
 const segmentFields = {
-  country: 'Country',
-  city: 'City',
+  full_name: 'Name',
+  email: 'Email',
   company: 'Company',
-  tags: 'Tag',
+  phone: 'Phone',
+  subscription_status: 'Subscription status',
   consent_at: 'Subscription date',
-  source: 'Contact source',
-  category: 'Category',
   list: 'List name',
   opens: 'Recorded opens',
   clicks: 'Recorded clicks',
-  custom: 'Custom field',
 };
 const defaultSegment = {
   name: '',
   mode: 'and',
-  rules: [{ field: 'country', operator: 'eq', value: '' }],
+  rules: [
+    { field: 'subscription_status', operator: 'eq', value: 'subscribed' },
+  ],
 };
 
 export function Segments({ canEdit }) {
@@ -110,13 +110,14 @@ export function Segments({ canEdit }) {
                 <p>
                   {row.rules.length} rules ·{' '}
                   {row.mode === 'and' ? 'Match all' : 'Match any'}
+                  {!row.compatible && ' · Needs update'}
                   {counts[row.id] !== undefined &&
                     ' · ' + counts[row.id] + ' eligible subscribers'}
                 </p>
               </div>
               <div className="studio-actions">
                 <Action
-                  disabled={busy}
+                  disabled={busy || !row.compatible}
                   onClick={() => modify('segmentCount', row.id)}
                 >
                   Count subscribers
@@ -180,22 +181,21 @@ export function Segments({ canEdit }) {
             </Field>
             <div className="studio-wide studio-rule-list">
               {editing.rules.map((rule, index) => {
-                const custom = rule.field.startsWith('custom.');
+                const unavailable = !Object.hasOwn(segmentFields, rule.field);
                 return (
                   <div key={index} className="studio-filters">
                     <Field label="Field">
                       <select
-                        value={custom ? 'custom' : rule.field}
+                        value={rule.field}
                         onChange={(e) =>
-                          changeRule(
-                            index,
-                            'field',
-                            e.target.value === 'custom'
-                              ? 'custom.'
-                              : e.target.value,
-                          )
+                          changeRule(index, 'field', e.target.value)
                         }
                       >
+                        {unavailable && (
+                          <option value={rule.field}>
+                            Removed field — choose another
+                          </option>
+                        )}
                         {Object.entries(segmentFields).map(([key, label]) => (
                           <option key={key} value={key}>
                             {label}
@@ -203,22 +203,6 @@ export function Segments({ canEdit }) {
                         ))}
                       </select>
                     </Field>
-                    {custom && (
-                      <Field label="Custom field key">
-                        <input
-                          required
-                          pattern="[A-Za-z0-9_\\-]{1,40}"
-                          value={rule.field.slice(7)}
-                          onChange={(e) =>
-                            changeRule(
-                              index,
-                              'field',
-                              'custom.' + e.target.value,
-                            )
-                          }
-                        />
-                      </Field>
-                    )}
                     <Field label="Operator">
                       <select
                         value={rule.operator}
@@ -290,7 +274,6 @@ const defaultForm = {
   name: '',
   consent: 'I agree to receive email updates and can unsubscribe at any time.',
   listId: '',
-  customFields: [],
   company: false,
   phone: false,
   doubleOptIn: true,
@@ -302,7 +285,6 @@ export function SignupForms({ canEdit }) {
   const query = useQuery('forms', undefined, revision);
   const [lists, setLists] = useState([]);
   const [editing, setEditing] = useState(null);
-  const [custom, setCustom] = useState('');
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -325,7 +307,6 @@ export function SignupForms({ canEdit }) {
     setEditing((current) => ({ ...current, [key]: value }));
   const begin = (row) => {
     setEditing(row);
-    setCustom(row.customFields.join(', '));
     setError('');
     setPreview(false);
   };
@@ -430,13 +411,7 @@ export function SignupForms({ canEdit }) {
             className="studio-form"
             onSubmit={(e) => {
               e.preventDefault();
-              modify('saveForm', {
-                ...editing,
-                customFields: custom
-                  .split(',')
-                  .map((key) => key.trim())
-                  .filter(Boolean),
-              });
+              modify('saveForm', editing);
             }}
           >
             <Field label="Form name">
@@ -469,12 +444,6 @@ export function SignupForms({ canEdit }) {
                 onChange={(e) => update('consent', e.target.value)}
               />
             </Field>
-            <Field label="Custom field keys, separated by commas" wide>
-              <input
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-              />
-            </Field>
             {[
               ['company', 'Ask for company'],
               ['phone', 'Ask for phone'],
@@ -496,7 +465,6 @@ export function SignupForms({ canEdit }) {
                 <p>
                   Name · Email{editing.company && ' · Company'}
                   {editing.phone && ' · Phone'}
-                  {custom && ' · ' + custom}
                 </p>
                 <p>☐ {editing.consent}</p>
               </section>
