@@ -405,17 +405,23 @@ function saveContacts(database, id, contactIds) {
   for (const contactId of contactIds) insert.run(id, contactId);
 }
 
-export function deleteCampaignDraft(database, actorUserId, id) {
+export function deleteCampaign(database, actorUserId, id) {
   const campaign = database
     .prepare('SELECT id, name, status FROM campaigns WHERE id = ?')
     .get(id);
   if (!campaign) return { ok: false, error: 'Campaign not found.' };
-  if (campaign.status !== 'draft') {
-    return { ok: false, error: 'Only draft campaigns can be deleted.' };
+  const deletableStatuses = ['draft', 'completed', 'failed', 'cancelled'];
+  if (!deletableStatuses.includes(campaign.status)) {
+    return {
+      ok: false,
+      error: 'Cancel active campaigns before deleting them.',
+    };
   }
   const remove = database.transaction(() => {
     const result = database
-      .prepare("DELETE FROM campaigns WHERE id = ? AND status = 'draft'")
+      .prepare(
+        "DELETE FROM campaigns WHERE id = ? AND status IN ('draft', 'completed', 'failed', 'cancelled')",
+      )
       .run(id);
     if (!result.changes) return false;
     recordActivity(
@@ -423,12 +429,15 @@ export function deleteCampaignDraft(database, actorUserId, id) {
       actorUserId,
       'campaign.deleted',
       id,
-      `Campaign draft "${campaign.name}" deleted`,
+      `Campaign "${campaign.name}" (${campaign.status}) and its delivery history deleted`,
     );
     return true;
   });
   if (!remove.immediate()) {
-    return { ok: false, error: 'Only draft campaigns can be deleted.' };
+    return {
+      ok: false,
+      error: 'Cancel active campaigns before deleting them.',
+    };
   }
   return { ok: true };
 }

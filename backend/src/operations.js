@@ -4,8 +4,6 @@ const defaults = {
   businessAddress: '',
   deliveryMode: 'public',
   publicUrl: '',
-  intervalSeconds: 5,
-  hourlyLimit: 100,
   trackOpen: false,
   trackClick: false,
   desktopNotifications: false,
@@ -17,7 +15,9 @@ const defaults = {
 export function settings(db) {
   const values = Object.fromEntries(
     db
-      .prepare('SELECT key, value FROM application_settings')
+      .prepare(
+        "SELECT key, value FROM application_settings WHERE key NOT IN ('intervalSeconds', 'hourlyLimit')",
+      )
       .all()
       .map((row) => [row.key, JSON.parse(row.value)]),
   );
@@ -25,6 +25,8 @@ export function settings(db) {
 }
 
 export function saveSettings(db, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return { ok: false, error: 'Enter valid settings.' };
   const current = settings(db);
   const deliveryMode = input?.deliveryMode ?? current.deliveryMode;
   if (!['public', 'direct'].includes(deliveryMode))
@@ -56,22 +58,6 @@ export function saveSettings(db, input) {
       };
     }
   }
-  const intervalSeconds = Number(input?.intervalSeconds);
-  const hourlyLimit = Number(input?.hourlyLimit);
-  if (
-    !Number.isInteger(intervalSeconds) ||
-    intervalSeconds < 1 ||
-    intervalSeconds > 3600 ||
-    !Number.isInteger(hourlyLimit) ||
-    hourlyLimit < 1 ||
-    hourlyLimit > 10000
-  ) {
-    return {
-      ok: false,
-      error:
-        'Enter a sending interval of 1–3,600 seconds and an hourly limit of 1–10,000.',
-    };
-  }
   const businessAddress =
     typeof input?.businessAddress === 'string'
       ? input.businessAddress.trim()
@@ -85,8 +71,6 @@ export function saveSettings(db, input) {
     businessAddress,
     deliveryMode,
     publicUrl,
-    intervalSeconds,
-    hourlyLimit,
     trackOpen: direct ? current.trackOpen : input.trackOpen === true,
     trackClick: direct ? current.trackClick : input.trackClick === true,
     desktopNotifications: input.desktopNotifications === true,
@@ -129,16 +113,33 @@ export function notify(db, kind, message) {
 export function listNotifications(db, userId) {
   return db
     .prepare(
-      'SELECT n.*, r.user_id IS NOT NULL AS read FROM notifications n LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ? ORDER BY n.created_at DESC LIMIT 250',
+      `SELECT n.*, r.user_id IS NOT NULL AS read
+       FROM notifications n
+       LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
+       WHERE COALESCE(r.deleted, 0) = 0
+       ORDER BY n.created_at DESC, n.id DESC LIMIT 250`,
     )
     .all(userId);
 }
 
 export function readNotification(db, userId, id) {
   db.prepare(
-    'INSERT OR IGNORE INTO notification_reads SELECT id, ? FROM notifications WHERE id = ?',
+    'INSERT OR IGNORE INTO notification_reads (notification_id, user_id) SELECT id, ? FROM notifications WHERE id = ?',
   ).run(userId, id);
   return { ok: true };
+}
+
+export function deleteNotification(db, userId, id) {
+  if (typeof id !== 'string' || !id.trim())
+    return { ok: false, error: 'Choose a notification to delete.' };
+  const result = db.prepare(
+    `INSERT INTO notification_reads (notification_id, user_id, deleted)
+     SELECT id, ?, 1 FROM notifications WHERE id = ?
+     ON CONFLICT(notification_id, user_id) DO UPDATE SET deleted = 1`,
+  ).run(userId, id);
+  return result.changes
+    ? { ok: true }
+    : { ok: false, error: 'Notification not found.' };
 }
 
 export function listActivity(db) {

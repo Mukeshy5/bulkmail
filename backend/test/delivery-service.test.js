@@ -24,8 +24,6 @@ function fixture(t) {
   saveSettings(db, {
     publicUrl: "https://public.example.test",
     businessAddress: "12 Example Road",
-    intervalSeconds: 1,
-    hourlyLimit: 100,
     trackOpen: true,
     trackClick: true,
   });
@@ -224,7 +222,6 @@ test("campaign queue deduplicates, rechecks consent, and records SMTP submission
     }),
   });
   await worker.tick();
-  db.prepare("UPDATE email_logs SET created_at = '2000' WHERE kind = 'attempt'").run();
   await worker.tick();
   await worker.tick();
   assert.equal(messages.length, 1);
@@ -260,7 +257,9 @@ test("worker retries a temporary SMTP refusal and leaves interrupted acceptance 
       },
     }),
   };
-  await createDeliveryWorker(db, options).tick();
+  const worker = createDeliveryWorker(db, options);
+  await worker.tick();
+  await worker.tick();
   assert.deepEqual(campaignMetrics(db, draft.id).states, { pending: 1 });
   const queue = db.prepare("SELECT * FROM email_queue").get();
   assert.equal(queue.attempts, 1);
@@ -336,19 +335,56 @@ test("Direct SMTP needs no public URL or instance and uses a monitored reply mai
   assert.deepEqual(metrics.rates, { open: null, click: null });
 });
 
-test("direct scheduling preserves the mode, consent checks, and account limits", async (t) => {
+test("a restarted worker drains a new campaign despite legacy limits and recent submissions", async (t) => {
+  const { db, campaign, contact } = fixture(t);
+  const contactIds = [contact("one@example.test", "One").id, contact("two@example.test", "Two").id];
+  setSetting(db, "hourlyLimit", 1);
+  setSetting(db, "intervalSeconds", 3600);
+  const saved = saveSettings(db, { ...settings(db), deliveryMode: "direct" });
+  assert.ok(saved.ok);
+  assert.equal(saved.settings.hourlyLimit, undefined);
+  assert.equal(saved.settings.intervalSeconds, undefined);
+  const { messages, options } = mockDelivery();
+  const first = campaign({ contactIds });
+  assert.ok(planCampaign(db, null, first.id).ok);
+  const previousWorker = createDeliveryWorker(db, options);
+  await previousWorker.tick();
+  await previousWorker.tick();
+  await previousWorker.stop();
+  assert.equal(campaignMetrics(db, first.id).states.submitted, 2);
+
+  const next = campaign({ contactIds });
+  assert.ok(planCampaign(db, null, next.id).ok);
+  setSetting(db, "deliveryMode", "public");
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const worker = createDeliveryWorker(db, options);
+  worker.start();
+  for (let i = 0; i < 2; i++) {
+    t.mock.timers.tick(1);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await worker.stop();
+  const metrics = campaignMetrics(db, next.id);
+  assert.equal(metrics.hourlyLimit, undefined);
+  assert.equal(metrics.campaign.status, "completed");
+  assert.deepEqual(metrics.states, { submitted: 2 });
+  assert.equal(messages.length, 4);
+  assert.equal(new Set(messages.map((mail) => mail.messageId)).size, 4);
+});
+
+test("direct scheduling preserves the mode and rechecks consent before each submission", async (t) => {
   const { db, campaign, contact } = fixture(t);
   const one = contact("one@example.test", "One");
   const two = contact("two@example.test", "Two");
   const blocked = contact("blocked@example.test", "Blocked");
   const draft = campaign({ contactIds: [one.id, two.id, blocked.id] });
   const initial = settings(db);
-  assert.ok(saveSettings(db, { ...initial, deliveryMode: "direct", hourlyLimit: 1 }).ok);
+  assert.ok(saveSettings(db, { ...initial, deliveryMode: "direct" }).ok);
   assert.equal(reviewCampaign(db, draft.id).replyTo, "sender@example.test");
   assert.ok(planCampaign(db, null, draft.id, {
     localDate: "2099-01-01T10:00", timezone: "Asia/Kolkata",
   }).ok);
-  assert.ok(saveSettings(db, { ...initial, hourlyLimit: 1 }).ok);
+  assert.ok(saveSettings(db, initial).ok);
   const { messages, checks, options } = mockDelivery();
   const worker = createDeliveryWorker(db, options);
   await worker.tick();
@@ -359,13 +395,8 @@ test("direct scheduling preserves the mode, consent checks, and account limits",
   assert.equal(messages[0].replyTo, "sender@example.test");
   const suppress = [one, two, blocked].find((item) => item.email !== messages[0].to.address);
   db.prepare("UPDATE contacts SET subscription_status='unsubscribed' WHERE id=?").run(suppress.id);
-  db.prepare("UPDATE email_logs SET created_at = ? WHERE kind='attempt'").run(new Date(Date.now() - 60000).toISOString());
   await worker.tick();
-  assert.equal(messages.length, 1);
-  for (let i = 0; i < 2; i++) {
-    db.prepare("UPDATE email_logs SET created_at = '2000' WHERE kind='attempt'").run();
-    await worker.tick();
-  }
+  await worker.tick();
   assert.deepEqual(checks, []);
   assert.equal(messages.length, 2);
   assert.ok(messages.every((mail) => mail.to.address !== suppress.email));
@@ -400,7 +431,6 @@ test("old public queues stay public until explicitly converted and resumed indiv
   assert.equal(messages.length, 0);
   assert.ok(controlCampaign(db, null, first.id, "resume").ok);
   await worker.tick();
-  db.prepare("UPDATE email_logs SET created_at = '2000' WHERE kind='attempt'").run();
   await worker.tick();
   assert.equal(new Set(messages.map((mail) => mail.to.address)).size, 2);
   assert.equal(messages.length, 2);

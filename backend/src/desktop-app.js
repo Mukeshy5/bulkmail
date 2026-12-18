@@ -44,7 +44,7 @@ import {
 import { registerTemplateStudio } from './template-studio-routes.js';
 import {
   createCampaignDraft,
-  deleteCampaignDraft,
+  deleteCampaign,
   duplicateCampaignDraft,
   getCampaign,
   listCampaigns,
@@ -238,7 +238,7 @@ export function createDesktopApp(
     duplicateCampaignDraft(db, user.id, id),
   );
   register('campaigns:delete', (id, user) =>
-    deleteCampaignDraft(db, user.id, id),
+    deleteCampaign(db, user.id, id),
   );
 
   registerWorkspaceRoutes(register, { db, decrypt, restoreWithWorker });

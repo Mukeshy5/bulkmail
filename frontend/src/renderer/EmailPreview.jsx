@@ -26,6 +26,7 @@ export function previewDocument(
   html,
   showRemoteImages = false,
   recipient = {},
+  scrollable = false,
 ) {
   const values = { ...sampleRecipient, ...recipient };
   const previewHtml = (html || '').replace(
@@ -46,7 +47,9 @@ export function previewDocument(
   return (
     '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src ' +
     images +
-    "; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body style=\"margin:0\">" +
+    "; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head>" +
+    // Let the frame scroll without activating links in the email.
+    (scrollable ? '<body inert style="margin:0">' : '<body style="margin:0">') +
     previewHtml +
     '</body></html>'
   );
@@ -57,6 +60,7 @@ export default function EmailPreviewFrame({
   title,
   className = '',
   showRemoteImages = false,
+  scrollable = false,
   recipient,
   style,
   loading,
@@ -82,7 +86,7 @@ export default function EmailPreviewFrame({
   }, [htmlBody]);
   return (
     <iframe
-      className={'pointer-events-none ' + className}
+      className={scrollable ? className : 'pointer-events-none ' + className}
       style={style}
       title={title}
       loading={loading}
@@ -91,6 +95,7 @@ export default function EmailPreviewFrame({
         local?.original === htmlBody ? local.html : htmlBody,
         showRemoteImages,
         recipient,
+        scrollable,
       )}
     />
   );

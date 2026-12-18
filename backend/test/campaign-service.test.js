@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
   createCampaignDraft,
-  deleteCampaignDraft,
+  deleteCampaign,
   duplicateCampaignDraft,
   getCampaign,
   listCampaigns,
@@ -158,7 +158,7 @@ test('campaign drafts validate references and support update, duplicate and dele
   assert.equal(duplicated.campaign.name, 'November newsletter v2 copy');
   assert.equal(listCampaigns(database).campaigns.length, 2);
   assert.equal(getCampaign(database, draft.campaign.id).ok, true);
-  assert.equal(deleteCampaignDraft(database, null, draft.campaign.id).ok, true);
+  assert.equal(deleteCampaign(database, null, draft.campaign.id).ok, true);
 });
 
 test('campaign drafts reject invalid references and protect non-draft campaigns', () => {
@@ -176,8 +176,12 @@ test('campaign drafts reject invalid references and protect non-draft campaigns'
     .prepare("UPDATE campaigns SET status = 'scheduled' WHERE id = ?")
     .run(created.campaign.id);
   assert.equal(
-    deleteCampaignDraft(database, null, created.campaign.id).ok,
+    deleteCampaign(database, null, created.campaign.id).ok,
     false,
+  );
+  assert.match(
+    deleteCampaign(database, null, created.campaign.id).error,
+    /cancel active campaigns/i,
   );
   const update = updateCampaignDraft(
     database,
@@ -187,6 +191,51 @@ test('campaign drafts reject invalid references and protect non-draft campaigns'
   );
   assert.equal(update.ok, false);
   assert.match(update.error, /Only draft/);
+});
+
+test('finished campaigns can be deleted with their delivery history', () => {
+  const database = createTestDatabase();
+  const campaign = createCampaignDraft(database, null, campaignInput());
+  database
+    .prepare("UPDATE campaigns SET status = 'completed' WHERE id = ?")
+    .run(campaign.campaign.id);
+  database
+    .prepare(
+      'INSERT INTO campaign_recipients (id, campaign_id, contact_id, email, token) VALUES (?, ?, NULL, ?, ?)',
+    )
+    .run('recipient-1', campaign.campaign.id, 'reader@example.com', 'token-1');
+  database
+    .prepare(
+      'INSERT INTO email_queue (recipient_id, state, next_at, updated_at) VALUES (?, ?, ?, ?)',
+    )
+    .run('recipient-1', 'submitted', new Date().toISOString(), new Date().toISOString());
+  database
+    .prepare(
+      'INSERT INTO email_logs (id, recipient_id, kind, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+    )
+    .run(
+      'log-1',
+      'recipient-1',
+      'submitted',
+      'Accepted by SMTP',
+      new Date().toISOString(),
+    );
+
+  assert.equal(deleteCampaign(database, null, campaign.campaign.id).ok, true);
+  assert.equal(
+    database
+      .prepare('SELECT COUNT(*) AS count FROM campaign_recipients')
+      .get().count,
+    0,
+  );
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM email_queue').get().count,
+    0,
+  );
+  assert.equal(
+    database.prepare('SELECT COUNT(*) AS count FROM email_logs').get().count,
+    0,
+  );
 });
 
 test('campaign drafts persist individual recipients when updated or duplicated', () => {

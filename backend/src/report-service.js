@@ -1,5 +1,4 @@
 import { campaignAudience, resolveAudience } from './audience-service.js';
-import { settings } from './operations.js';
 
 export const reportTypes = [
   'campaigns',
@@ -71,7 +70,6 @@ export function campaignMetrics(db, id) {
     campaign,
     deliveryMode: direct ? 'direct' : 'public',
     replyTo: tracking.replyTo || tracking.from,
-    hourlyLimit: settings(db).hourlyLimit,
     canSwitchToDirect:
       !direct &&
       !campaign.started_at &&

@@ -26,6 +26,7 @@ import {
   listActivity,
   listNotifications,
   readNotification,
+  deleteNotification,
   recordActivity,
   saveSettings,
   setSetting,
@@ -172,6 +173,9 @@ export function registerWorkspaceRoutes(
   handle('readNotification', (id, user) =>
     readNotification(db, user.id, id),
   );
+  handle('deleteNotification', (id, user) =>
+    deleteNotification(db, user.id, id),
+  );
   handle('users', (input) => {
     const includeAll = input?.scope === 'all';
     const users = listUsers(db, { includeAll });
@@ -231,7 +235,7 @@ export function registerWorkspaceRoutes(
       'The public service did not respond with this workspace’s identifier.',
     );
   });
-  handle('desktopNotifications', (input) => {
+  handle('desktopNotifications', (input, user) => {
     const since =
       typeof input === 'string' &&
       /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input)
@@ -241,9 +245,12 @@ export function registerWorkspaceRoutes(
     const rows = enabled
       ? db
           .prepare(
-            'SELECT id, message, created_at FROM notifications WHERE created_at > ? ORDER BY created_at, id LIMIT 2000',
+            `SELECT n.id, n.message, n.created_at FROM notifications n
+             LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
+             WHERE n.created_at > ? AND COALESCE(r.deleted, 0) = 0
+             ORDER BY n.created_at, n.id LIMIT 2000`,
           )
-          .all(since)
+          .all(user.id, since)
       : [];
     return { ok: true, enabled, rows };
   });

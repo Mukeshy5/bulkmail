@@ -162,10 +162,31 @@ export function Admins({ user }) {
   );
 }
 
-export function Notifications() {
-  const [revision, setRevision] = useState(0);
+export function Notifications({ query, onChanged }) {
   const [error, setError] = useState('');
-  const query = useQuery('notifications', undefined, revision, 8000);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  async function updateNotification(method, id) {
+    const deleting = method === 'deleteNotification';
+    if (
+      deleting &&
+      !window.confirm('Delete this notification from your account?')
+    )
+      return;
+    setError('');
+    setBusy(true);
+    try {
+      await call(method, id);
+      onChanged();
+      if (deleting) toast('Notification deleted.');
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="studio-page">
       <PageHeading title="Notifications" />
@@ -183,20 +204,27 @@ export function Notifications() {
                 <p>{row.message}</p>
                 <p>{formatDate(row.created_at)}</p>
               </div>
-              {!row.read && (
-                <Action
-                  onClick={async () => {
-                    try {
-                      await call('readNotification', row.id);
-                      setRevision(revision + 1);
-                    } catch (cause) {
-                      setError(cause.message);
+              <div className="studio-actions">
+                {!row.read && (
+                  <Action
+                    disabled={busy}
+                    onClick={() =>
+                      updateNotification('readNotification', row.id)
                     }
-                  }}
+                  >
+                    Mark as read
+                  </Action>
+                )}
+                <Action
+                  danger
+                  disabled={busy}
+                  onClick={() =>
+                    updateNotification('deleteNotification', row.id)
+                  }
                 >
-                  Mark as read
+                  Delete
                 </Action>
-              )}
+              </div>
             </article>
           ))}
         </section>
@@ -425,26 +453,6 @@ function SystemSettings({ onSignOut }) {
                 />
               </Field>
             )}
-            <Field label="Seconds between submissions">
-              <input
-                type="number"
-                required
-                min={1}
-                max={3600}
-                value={form.intervalSeconds}
-                onChange={(e) => update('intervalSeconds', e.target.value)}
-              />
-            </Field>
-            <Field label="Hourly attempts per SMTP account">
-              <input
-                type="number"
-                required
-                min={1}
-                max={10000}
-                value={form.hourlyLimit}
-                onChange={(e) => update('hourlyLimit', e.target.value)}
-              />
-            </Field>
             {[
               ...(!direct
                 ? [

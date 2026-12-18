@@ -238,6 +238,7 @@ const migrations = [
   DROP TABLE roles;`,
   "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';",
   simplifyContactSchema,
+  'ALTER TABLE notification_reads ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1));',
 ];
 
 export function openDatabase(databasePath) {

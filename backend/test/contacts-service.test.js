@@ -6,6 +6,7 @@ import {
   exportContacts,
   getContactListMembers,
   getDashboardSummary,
+  listContactLists,
   listContacts,
   replaceContactListMembers,
   selectContactIds,
@@ -183,6 +184,45 @@ test("contact filters and exports use only the simplified profile fields", async
   );
   assert.equal(dashboard.contacts.unsubscribed, 1);
   assert.equal(other.contact.subscriptionStatus, "unsubscribed");
+});
+
+test("contact lists report only subscribed, unsuppressed campaign-eligible members", () => {
+  const database = createTestDatabase();
+  const now = new Date().toISOString();
+  const eligible = createContact(database, null, {
+    fullName: "Eligible Contact",
+    email: "eligible@example.com",
+    company: "Example Company",
+    phone: "555-0101",
+    subscriptionStatus: "subscribed",
+    consentSource: "Website signup",
+    consentAt: now,
+  });
+  const pending = createContact(database, null, {
+    fullName: "Pending Contact",
+    email: "pending@example.com",
+    company: "Example Company",
+    phone: "555-0102",
+  });
+  const unsubscribed = createContact(database, null, {
+    fullName: "Unsubscribed Contact",
+    email: "unsubscribed@example.com",
+    company: "Example Company",
+    phone: "555-0103",
+    subscriptionStatus: "unsubscribed",
+  });
+  const list = createContactList(database, null, { name: "Newsletter" });
+  replaceContactListMembers(database, null, list.list.id, [
+    eligible.contact.id,
+    pending.contact.id,
+    unsubscribed.contact.id,
+  ]);
+
+  const result = listContactLists(database).lists[0];
+
+  assert.equal(result.contactCount, 3);
+  assert.equal(result.subscribedCount, 1);
+  assert.equal(result.eligibleCount, 1);
 });
 
 test("manual contact creation and updates require name, email, company, and phone", () => {

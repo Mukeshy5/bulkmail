@@ -33,6 +33,7 @@ const forwarded = [
   'workspace:activity',
   'workspace:notifications',
   'workspace:readNotification',
+  'workspace:deleteNotification',
   'workspace:users',
   'workspace:saveUser',
   'workspace:deleteUser',

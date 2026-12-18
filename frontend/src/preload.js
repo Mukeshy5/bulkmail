@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('bulkMail', {
       ipcRenderer.invoke('workspace:notifications', input),
     readNotification: (input) =>
       ipcRenderer.invoke('workspace:readNotification', input),
+    deleteNotification: (id) =>
+      ipcRenderer.invoke('workspace:deleteNotification', id),
     users: (input) => ipcRenderer.invoke('workspace:users', input),
     saveUser: (input) => ipcRenderer.invoke('workspace:saveUser', input),
     deleteUser: (input) => ipcRenderer.invoke('workspace:deleteUser', input),

@@ -101,7 +101,13 @@ export default function Workspace({ user, onSignOut }) {
   const [signingOut, setSigningOut] = useState(false);
   const toast = useToast();
   const nav = groups.flatMap((entry) => entry[1]);
-  const notificationQuery = useQuery('notifications', undefined, page, 20000);
+  const [notificationRevision, setNotificationRevision] = useState(0);
+  const notificationQuery = useQuery(
+    'notifications',
+    undefined,
+    `${page}:${notificationRevision}`,
+    page === 'notifications' ? 8000 : 20000,
+  );
   const unread =
     notificationQuery.data?.rows.filter((row) => !row.read).length || 0;
 
@@ -303,7 +309,12 @@ export default function Workspace({ user, onSignOut }) {
               page,
             ) && <Reports locked defaultType={page} />}
             {page === 'suppression' && <Suppression canEdit />}
-            {page === 'notifications' && <Notifications />}
+            {page === 'notifications' && (
+              <Notifications
+                query={notificationQuery}
+                onChanged={() => setNotificationRevision((value) => value + 1)}
+              />
+            )}
             {page === 'activity' && <Activity />}
             {page === 'user-directory' && <UserDirectory />}
             {page === 'users' && <Admins user={user} />}

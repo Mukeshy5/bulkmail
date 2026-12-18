@@ -39,10 +39,18 @@ const kinds = [
   'transactional',
 ];
 const stages = ['Audience', 'Message', 'Review'];
+const campaignDialogSize =
+  'max-w-4xl max-h-full overflow-y-auto overscroll-contain';
 const deliveryLabels = {
   direct: 'Direct SMTP',
   public: 'SMTP with public service',
 };
+const deletableStatuses = new Set([
+  'draft',
+  'completed',
+  'failed',
+  'cancelled',
+]);
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const timezones = [
   ...new Set([zone, 'UTC', ...Intl.supportedValuesOf('timeZone')]),
@@ -134,7 +142,7 @@ export default function Campaigns({
       ['delete', 'cancel'].includes(action) &&
       !window.confirm(
         action === 'delete'
-          ? 'Delete this draft?'
+          ? 'Permanently delete this campaign, its recipients, delivery logs, and reports?'
           : 'Cancel remaining submissions for this campaign?',
       )
     )
@@ -146,7 +154,11 @@ export default function Campaigns({
           : await call('control', { id: row.id, action });
       if (!result.ok) throw new Error(result.error);
       showToast(
-        action === 'duplicate' ? 'Draft duplicated.' : 'Campaign updated.',
+        action === 'duplicate'
+          ? 'Draft duplicated.'
+          : action === 'delete'
+            ? 'Campaign and delivery history deleted.'
+            : 'Campaign updated.',
       );
       refresh();
     } catch (cause) {
@@ -268,12 +280,12 @@ export default function Campaigns({
                 {row.status === 'draft' ? 'Review' : 'Statistics'}
               </Action>
               {canEdit && row.status === 'draft' && (
-                <>
-                  <Action onClick={() => setDraft(row)}>Edit</Action>
-                  <Action danger onClick={() => change(row, 'delete')}>
-                    Delete
-                  </Action>
-                </>
+                <Action onClick={() => setDraft(row)}>Edit</Action>
+              )}
+              {canEdit && deletableStatuses.has(row.status) && (
+                <Action danger onClick={() => change(row, 'delete')}>
+                  Delete
+                </Action>
               )}
               {canEdit && (
                 <Action onClick={() => change(row, 'duplicate')}>
@@ -440,7 +452,7 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
     <Modal
       title={draft.id ? 'Edit campaign' : 'New campaign'}
       onClose={onClose}
-      size="max-w-4xl"
+      size={campaignDialogSize}
     >
       <nav className="studio-steps" aria-label="Campaign setup">
         {stages.map((name, index) => (
@@ -468,23 +480,33 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
             <fieldset>
               <legend>Contact lists</legend>
               {resources.lists.length ? (
-                resources.lists.map((list) => (
-                  <label className="studio-check" key={list.id}>
-                    <input
-                      type="checkbox"
-                      checked={form.listIds.includes(list.id)}
-                      onChange={(e) =>
-                        set(
-                          'listIds',
-                          e.target.checked
-                            ? [...form.listIds, list.id]
-                            : form.listIds.filter((id) => id !== list.id),
-                        )
-                      }
-                    />
-                    {list.name}
-                  </label>
-                ))
+                <>
+                  {resources.lists.map((list) => (
+                    <label className="studio-check" key={list.id}>
+                      <input
+                        type="checkbox"
+                        checked={form.listIds.includes(list.id)}
+                        onChange={(e) =>
+                          set(
+                            'listIds',
+                            e.target.checked
+                              ? [...form.listIds, list.id]
+                              : form.listIds.filter((id) => id !== list.id),
+                          )
+                        }
+                      />
+                      {list.name}
+                      <span className="studio-muted">
+                        · {list.eligibleCount} eligible
+                      </span>
+                    </label>
+                  ))}
+                  <p className="studio-muted">
+                    Selecting a list includes all its subscribed, unsuppressed
+                    contacts. Pending, unsubscribed, and suppressed contacts are
+                    not sent.
+                  </p>
+                </>
               ) : (
                 <p className="studio-empty">
                   Create a contact list to use it here.
@@ -682,6 +704,7 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
             {(form.customHtml || template) && (
               <EmailPreviewFrame
                 title="Campaign email preview"
+                scrollable
                 className="studio-email-frame"
                 htmlBody={form.customHtml || template.htmlBody}
               />
@@ -746,7 +769,7 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
   }
 
   return (
-    <Modal title={row.name} onClose={onClose} size="max-w-4xl">
+    <Modal title={row.name} onClose={onClose} size={campaignDialogSize}>
       <div className="studio-page" style={{ marginTop: 20 }}>
         <p>
           <strong>Subject</strong>{' '}
@@ -879,6 +902,7 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
         {html && (
           <EmailPreviewFrame
             title="Email preview"
+            scrollable
             className="studio-email-frame"
             htmlBody={html}
           />
@@ -898,8 +922,6 @@ function CampaignProgress({ data, canSend, busy, onSwitch }) {
         <p>
           <strong>{deliveryLabels[data.deliveryMode]}</strong>
           {direct && ' · Unsubscribe replies go to ' + data.replyTo}
-          {data.remaining > 0 &&
-            ' · Hourly attempt limit per SMTP account is ' + data.hourlyLimit}
         </p>
       )}
       {data.canSwitchToDirect && canSend && (

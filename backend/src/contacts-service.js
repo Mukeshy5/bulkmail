@@ -444,7 +444,17 @@ export function listContactLists(database, search = "") {
         lists.created_at AS createdAt, lists.updated_at AS updatedAt,
         COUNT(members.contact_id) AS contactCount,
         SUM(contacts.subscription_status = 'subscribed') AS subscribedCount,
-        SUM(contacts.subscription_status = 'unsubscribed') AS unsubscribedCount
+        SUM(contacts.subscription_status = 'unsubscribed') AS unsubscribedCount,
+        SUM(
+          CASE
+            WHEN contacts.subscription_status = 'subscribed'
+              AND NOT EXISTS (
+                SELECT 1 FROM suppression_list
+                WHERE suppression_list.email = contacts.email
+              )
+            THEN 1 ELSE 0
+          END
+        ) AS eligibleCount
       FROM contact_lists AS lists
       LEFT JOIN contact_list_members AS members ON members.list_id = lists.id
       LEFT JOIN contacts ON contacts.id = members.contact_id
@@ -464,6 +474,7 @@ export function listContactLists(database, search = "") {
       ...row,
       subscribedCount: row.subscribedCount || 0,
       unsubscribedCount: row.unsubscribedCount || 0,
+      eligibleCount: row.eligibleCount || 0,
     })),
   };
 }

@@ -146,6 +146,44 @@ test("desktop HTTP API authenticates, applies permissions, and writes persistent
   }
 });
 
+test("deleting notifications only affects the signed-in admin's list and desktop alerts", async () => {
+  const db = openDatabase(":memory:");
+  const api = await serve(db, {});
+  try {
+    const now = new Date().toISOString();
+    const addUser = db.prepare(
+      "INSERT INTO users (id, full_name, username, email, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, 'unused', 'super_admin', ?, ?)",
+    );
+    for (const id of ["first", "second"])
+      addUser.run(id, id, id, id + "@example.test", now, now);
+    const first = newSession(db, { id: "first" }, false);
+    const second = newSession(db, { id: "second" }, false);
+    db.prepare("INSERT INTO application_settings VALUES ('desktopNotifications', 'true')").run();
+    const addNotice = db.prepare("INSERT INTO notifications VALUES (?, 'campaign.completed', 'Sent', ?)");
+    for (const id of ["read", "unread", "keep"]) addNotice.run(id, now);
+    const notices = async (token) => (await api.call("workspace:notifications", undefined, token)).result.rows;
+    const alerts = async (token) =>
+      (await api.call("workspace:desktopNotifications", "2000-01-01T00:00:00.000Z", token)).result.rows;
+    const remove = (id, token) => api.call("workspace:deleteNotification", id, token);
+    assert.equal((await remove("read")).status, 401);
+    assert.equal((await remove({ id: "read", userId: "second" }, first)).result.ok, false);
+    assert.equal((await remove("missing", first)).result.ok, false);
+    assert.ok((await api.call("workspace:readNotification", "read", first)).result.ok);
+    assert.equal((await notices(first)).find((row) => row.id === "read").read, 1);
+    assert.ok((await remove("read", first)).result.ok);
+    assert.ok((await remove("unread", first)).result.ok);
+    assert.ok((await remove("unread", first)).result.ok);
+    await api.call("workspace:readNotification", "unread", first);
+    assert.deepEqual((await notices(first)).map((row) => row.id), ["keep"]);
+    assert.deepEqual((await alerts(first)).map((row) => row.id), ["keep"]);
+    assert.equal((await notices(second)).filter((row) => !row.read).length, 3);
+    assert.equal((await alerts(second)).length, 3);
+  } finally {
+    await api.close();
+    db.close();
+  }
+});
+
 test("admin-only upgrade preserves admin access and revokes former user access", async () => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "bulk-mail-admin-only-"));
   const filename = path.join(folder, "workspace.sqlite");
@@ -164,21 +202,25 @@ test("admin-only upgrade preserves admin access and revokes former user access",
     assert.ok(setup.ok, setup.error);
     await api.close();
     api = null;
-    const version = db.pragma("user_version", { simple: true });
-    db.exec("ALTER TABLE users DROP COLUMN phone; CREATE TABLE roles (id TEXT PRIMARY KEY); CREATE TABLE permissions (role_id TEXT);");
-    db.pragma(`user_version = ${version - 3}`);
+    db.exec("ALTER TABLE users DROP COLUMN phone; ALTER TABLE notification_reads DROP COLUMN deleted; CREATE TABLE roles (id TEXT PRIMARY KEY); CREATE TABLE permissions (role_id TEXT);");
+    db.pragma("user_version = 10");
     const insert = db.prepare(
       "INSERT INTO users (id, full_name, username, email, password_hash, role, created_at, updated_at) SELECT ?, ?, ?, ?, password_hash, ?, created_at, updated_at FROM users WHERE id = ?",
     );
     insert.run("legacy-admin", "Legacy Admin", "legacyadmin", "legacyadmin@example.test", "administrator", setup.user.id);
     insert.run("legacy-user", "Legacy Viewer", "legacyviewer", "legacyviewer@example.test", "viewer", setup.user.id);
     const adminToken = newSession(db, { id: "legacy-admin" }, false);
+    db.exec("INSERT INTO notifications VALUES ('old', 'campaign.completed', 'Sent', '2000'); INSERT INTO notification_reads VALUES ('old', 'legacy-admin');");
     const viewerToken = newSession(db, { id: "legacy-user" }, false);
     const { code } = createRecoveryCode(db, { id: "legacy-user" });
     db.close();
 
     db = openDatabase(filename);
     api = await serve(db, {});
+    const oldNotice = (await api.call("workspace:notifications", undefined, adminToken)).result.rows[0];
+    assert.equal(oldNotice.read, 1);
+    assert.ok((await api.call("workspace:deleteNotification", oldNotice.id, adminToken)).result.ok);
+    assert.deepEqual((await api.call("workspace:notifications", undefined, adminToken)).result.rows, []);
     assert.equal(db.prepare("SELECT is_active FROM users WHERE id = 'legacy-user'").pluck().get(), 0);
     assert.equal((await api.call("contacts:list", {}, viewerToken)).status, 401);
     assert.equal((await api.call("auth:login", { username: "legacyviewer", password })).result.ok, false);

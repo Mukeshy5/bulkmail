@@ -616,30 +616,13 @@ function finishCampaigns(db, now) {
 }
 
 function nextRecipient(db, now) {
-  const { intervalSeconds, hourlyLimit } = settings(db);
-  const instant = Date.parse(now);
-  const hour = new Date(instant - 3600000).toISOString();
-  const interval = new Date(instant - intervalSeconds * 1000).toISOString();
-  const attemptTotals = db
-    .prepare(
-      "SELECT c.smtp_account_id, count(*) AS count, max(l.created_at) AS latest FROM email_logs l JOIN campaign_recipients r ON r.id = l.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE kind = 'attempt' AND l.created_at >= ? GROUP BY c.smtp_account_id",
-    )
-    .all(hour);
-  const totals = new Map(
-    attemptTotals.map((row) => [row.smtp_account_id, row]),
-  );
-  for (const recipient of db
+  return db
     .prepare(
       'SELECT r.*, q.attempts, c.status, c.name, c.smtp_account_id, c.delivery_config FROM email_queue q ' +
         'JOIN campaign_recipients r ON r.id = q.recipient_id JOIN campaigns c ON c.id = r.campaign_id ' +
-        "WHERE q.state = 'pending' AND q.next_at <= ? AND c.status IN ('processing', 'sending') ORDER BY q.next_at, r.id",
+        "WHERE q.state = 'pending' AND q.next_at <= ? AND c.status IN ('processing', 'sending') ORDER BY q.next_at, q.rowid LIMIT 1",
     )
-    .iterate(now)) {
-    const total = totals.get(recipient.smtp_account_id);
-    if (!total || (total.count < hourlyLimit && total.latest <= interval))
-      return recipient;
-  }
-  return null;
+    .get(now);
 }
 
 function recover(db) {
@@ -714,7 +697,12 @@ export function createDeliveryWorker(
       finishCampaigns(db, now);
     }).immediate();
     const recipient = nextRecipient(db, now);
-    if (!recipient) return;
+    if (!recipient) return false;
+    await deliver(recipient, now);
+    return true;
+  }
+
+  async function deliver(recipient, now) {
     const config = JSON.parse(recipient.delivery_config || 'null');
     // Snapshots created before delivery modes always require the public service.
     const direct = config?.deliveryMode === 'direct';
@@ -873,18 +861,23 @@ export function createDeliveryWorker(
       });
     return pending;
   }
+  async function poll() {
+    let processed = false;
+    try {
+      processed = await tick();
+    } catch (error) {
+      console.error('Delivery queue:', error);
+    }
+    // Wait only when idle. Yield between recipients so pause and stop can run.
+    if (timer) timer = setTimeout(poll, processed ? 0 : 1000);
+  }
   return {
     tick,
     start() {
-      if (!timer)
-        timer = setInterval(
-          () =>
-            tick().catch((error) => console.error('Delivery queue:', error)),
-          1000,
-        );
+      if (!timer) timer = setTimeout(poll, 0);
     },
     async stop() {
-      clearInterval(timer);
+      clearTimeout(timer);
       timer = null;
       await pending;
     },
