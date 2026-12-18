@@ -39,6 +39,10 @@ const kinds = [
   'transactional',
 ];
 const stages = ['Audience', 'Message', 'Review'];
+const deliveryLabels = {
+  direct: 'Direct SMTP',
+  public: 'SMTP with public service',
+};
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const timezones = [
   ...new Set([zone, 'UTC', ...Intl.supportedValuesOf('timeZone')]),
@@ -250,6 +254,7 @@ export default function Campaigns({
                 {row.subject || 'Subject pending'} · {row.listIds?.length || 0}{' '}
                 lists · {row.contactIds?.length || 0} individuals
                 {row.segmentId ? ' · 1 segment' : ''}
+                {row.deliveryMode && ' · ' + deliveryLabels[row.deliveryMode]}
               </p>
               {row.scheduledAt && (
                 <p>
@@ -715,6 +720,7 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
   );
   const html = row.customHtml || template?.htmlBody;
   const canPlan = canSend && ['draft', 'scheduled'].includes(row.status);
+  const deliveryMode = review.data?.deliveryMode;
 
   async function run(method, input) {
     setBusy(true);
@@ -725,6 +731,10 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
       if (method === 'sendTest') showToast('SMTP accepted the test email.');
       if (method === 'plan') {
         showToast(input.localDate ? 'Campaign scheduled.' : 'Campaign queued.');
+        onChanged();
+      }
+      if (method === 'control') {
+        showToast('Switched to Direct SMTP. Resume this campaign when ready.');
         onChanged();
       }
       if (method === 'exportReport') showToast('Report exported.');
@@ -746,6 +756,20 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
           <>
             <QueryState query={review} />
             <p>{review.data?.count ?? '—'} eligible subscribers</p>
+            {deliveryMode && (
+              <div className="studio-muted">
+                <strong>
+                  Send or schedule with {deliveryLabels[deliveryMode]}
+                </strong>
+                <p>
+                  {deliveryMode === 'direct'
+                    ? 'Check ' +
+                      review.data.replyTo +
+                      ' for unsubscribe replies. Open and click tracking are off.'
+                    : 'Sending waits for the public service. You can change delivery mode in Settings.'}
+                </p>
+              </div>
+            )}
             {review.data?.issues.map((issue) => (
               <p className="studio-error" key={issue}>
                 {issue}
@@ -760,7 +784,7 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
                     'Queue this campaign for ' +
                       review.data.count +
                       ' eligible subscribers?',
-                  ) && run('plan', { id: row.id })
+                  ) && run('plan', { id: row.id, deliveryMode })
                 }
               >
                 Send now
@@ -805,7 +829,12 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
                       review.data.issues.length > 0
                     }
                     onClick={() =>
-                      run('plan', { id: row.id, localDate, timezone })
+                      run('plan', {
+                        id: row.id,
+                        localDate,
+                        timezone,
+                        deliveryMode,
+                      })
                     }
                   >
                     {row.status === 'scheduled'
@@ -822,7 +851,14 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
           <>
             <QueryState query={metrics} />
             {metrics.data?.data && (
-              <CampaignProgress data={metrics.data.data} />
+              <CampaignProgress
+                data={metrics.data.data}
+                canSend={canSend}
+                busy={busy}
+                onSwitch={() =>
+                  run('control', { id: row.id, action: 'switchToDirect' })
+                }
+              />
             )}
             <div>
               <Action
@@ -852,11 +888,39 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
   );
 }
 
-function CampaignProgress({ data }) {
+function CampaignProgress({ data, canSend, busy, onSwitch }) {
   const processed = data.total - data.remaining;
+  const direct = data.deliveryMode === 'direct';
   return (
     <section className="studio-card">
       <h2>Queue progress</h2>
+      {data.deliveryMode && (
+        <p>
+          <strong>{deliveryLabels[data.deliveryMode]}</strong>
+          {direct && ' · Unsubscribe replies go to ' + data.replyTo}
+          {data.remaining > 0 &&
+            ' · Hourly attempt limit per SMTP account is ' + data.hourlyLimit}
+        </p>
+      )}
+      {data.canSwitchToDirect && canSend && (
+        <div className="mt-3 space-y-2 rounded-lg border border-slate-200 p-3">
+          <p className="studio-muted">
+            This queue requires a working public service. Direct SMTP uses
+            unsubscribe replies to {data.replyTo} and turns off open and click
+            tracking. Switching pauses this campaign until you resume it.
+          </p>
+          <Action
+            disabled={busy}
+            onClick={() =>
+              window.confirm(
+                'Switch this campaign to Direct SMTP and pause it? Its audience stays the same. Check for duplicates before resuming.',
+              ) && onSwitch()
+            }
+          >
+            Switch to Direct SMTP
+          </Action>
+        </div>
+      )}
       <p>
         {processed} of {data.total} processed · {data.states.submitted || 0}{' '}
         submitted · {data.delivered} delivered · {data.states.failed || 0}{' '}
@@ -885,7 +949,12 @@ function CampaignProgress({ data }) {
           count,
         }))}
       />
-      <DataTable rows={data.events} empty="No tracking events recorded." />
+      {direct && (
+        <p>Record unsubscribe replies in Reporting → Suppression list.</p>
+      )}
+      {(!direct || data.events.length > 0) && (
+        <DataTable rows={data.events} empty="No tracking events recorded." />
+      )}
       {data.logs.length > 0 && (
         <details>
           <summary>Submission log</summary>

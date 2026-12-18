@@ -322,14 +322,14 @@ export default function Workspace({ user, onSignOut }) {
           <div className="studio-help">
             <BookOpen size={24} />
             <p>
-              Add an SMTP account and test the connection. Set your business
-              address and public HTTPS service under Settings, then build an
-              audience using contacts with recorded consent.
+              Test your SMTP account, then set your business address and
+              delivery mode in Settings. Use contacts with recorded consent.
             </p>
             <p>
-              Keep the desktop app open to send scheduled campaigns. The
-              separate public service handles signup, unsubscribe, and tracking
-              links.
+              Direct SMTP sends without a website. Check your reply inbox and
+              record unsubscribe requests in Reporting → Suppression list.
+              Choose SMTP with public service for automatic unsubscribe links
+              and tracking. Keep the backend running for scheduled campaigns.
             </p>
             <Action
               onClick={() => {

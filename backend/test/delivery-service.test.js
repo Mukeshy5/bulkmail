@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDatabase } from "../src/database.js";
-import { createCampaignDraft } from "../src/campaign-service.js";
+import { createCampaignDraft, getCampaign } from "../src/campaign-service.js";
 import { importContacts } from "../src/contact-import-service.js";
 import {
   createContact,
@@ -11,9 +11,12 @@ import {
   updateContact,
 } from "../src/contacts-service.js";
 import { saveSegment, resolveAudience, listSegments } from "../src/audience-service.js";
-import { createDeliveryWorker, personalize, planCampaign, scheduleDate } from "../src/delivery-service.js";
+import {
+  controlCampaign, createDeliveryWorker, personalize, planCampaign,
+  reviewCampaign, scheduleDate, sendCampaignTest,
+} from "../src/delivery-service.js";
 import { campaignMetrics, analytics, report } from "../src/report-service.js";
-import { saveSettings, setSetting } from "../src/operations.js";
+import { saveSettings, settings, setSetting } from "../src/operations.js";
 
 function fixture(t) {
   const db = openDatabase(":memory:");
@@ -231,6 +234,7 @@ test("campaign queue deduplicates, rechecks consent, and records SMTP submission
   assert.match(messages[0].html, /https:\/\/public\.example\.test\/o\//);
   assert.doesNotMatch(messages[0].html, /<script|unsafe\(\)/);
   assert.match(messages[0].headers["List-Unsubscribe"], /\/u\//);
+  assert.equal(messages[0].headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
   assert.deepEqual(campaignMetrics(db, draft.id).states, {
     skipped: 1,
     submitted: 1,
@@ -265,4 +269,184 @@ test("worker retries a temporary SMTP refusal and leaves interrupted acceptance 
   await createDeliveryWorker(db, options).tick();
   assert.deepEqual(campaignMetrics(db, draft.id).states, { uncertain: 1 });
   assert.equal(campaignMetrics(db, draft.id).campaign.status, "failed");
+});
+
+function mockDelivery() {
+  const messages = [];
+  const checks = [];
+  const options = {
+    decrypt: () => "password",
+    checkPublicService: async (url) => {
+      checks.push(url);
+      return false;
+    },
+    createTransport: () => ({
+      close() {},
+      async sendMail(mail) {
+        messages.push(mail);
+        return { accepted: [mail.to.address] };
+      },
+    }),
+  };
+  return { messages, checks, options };
+}
+
+test("Direct SMTP needs no public URL or instance and uses a monitored reply mailbox", async (t) => {
+  const { db, campaign, contact } = fixture(t);
+  const person = contact("person@example.test", "Test Person");
+  const draft = campaign({
+    contactIds: [person.id],
+    replyToEmail: "optout+news@example.test",
+    customHtml: '<a href="{{unsubscribe_url}}">Leave</a><a href="https://example.test/news">Read</a>',
+  });
+  db.prepare("DELETE FROM application_settings WHERE key IN ('publicInstance','publicUrl')").run();
+  const saved = saveSettings(db, { ...settings(db), deliveryMode: "direct", publicUrl: "" });
+  assert.ok(saved.ok);
+  assert.equal(settings(db).deliveryMode, "direct");
+  assert.equal(settings(db).publicUrl, "");
+  assert.equal(settings(db).trackOpen, true);
+  assert.equal(settings(db).trackClick, true);
+  const review = reviewCampaign(db, draft.id);
+  assert.deepEqual(review.issues, []);
+  assert.equal(review.deliveryMode, "direct");
+  assert.equal(review.replyTo, "optout+news@example.test");
+  const { messages, checks, options } = mockDelivery();
+  assert.ok((await sendCampaignTest(db, draft.id, "admin@example.test", options)).ok);
+  assert.match(messages[0].html, /reply with UNSUBSCRIBE/);
+  assert.deepEqual(messages[0].headers, {});
+  assert.ok(planCampaign(db, null, draft.id, { deliveryMode: "direct" }).ok);
+  assert.equal(getCampaign(db, draft.id).campaign.deliveryMode, "direct");
+  const worker = createDeliveryWorker(db, options);
+  await worker.tick();
+  assert.deepEqual(checks, []);
+  assert.equal(messages.length, 2);
+  const mail = messages[1];
+  assert.equal(mail.replyTo, "optout+news@example.test");
+  assert.equal(mail.headers["List-Unsubscribe"], "<mailto:optout%2Bnews@example.test?subject=UNSUBSCRIBE>");
+  assert.equal(mail.headers["List-Unsubscribe-Post"], undefined);
+  assert.match(mail.html, /href="mailto:optout%2Bnews@example.test\?subject=UNSUBSCRIBE">Leave/);
+  assert.match(mail.html, /href="https:\/\/example\.test\/news"/);
+  assert.match(mail.text, /reply with UNSUBSCRIBE/);
+  assert.match(mail.text, /12 Example Road/);
+  assert.doesNotMatch(mail.html + mail.text, /\/[uor]\/|<img|tracking is enabled|unsubscribe_url/);
+  assert.equal(db.prepare("SELECT count(*) FROM tracking_links").pluck().get(), 0);
+  const metrics = campaignMetrics(db, draft.id);
+  assert.equal(metrics.campaign.status, "completed");
+  assert.equal(metrics.states.submitted, 1);
+  assert.deepEqual(metrics.rates, { open: null, click: null });
+});
+
+test("direct scheduling preserves the mode, consent checks, and account limits", async (t) => {
+  const { db, campaign, contact } = fixture(t);
+  const one = contact("one@example.test", "One");
+  const two = contact("two@example.test", "Two");
+  const blocked = contact("blocked@example.test", "Blocked");
+  const draft = campaign({ contactIds: [one.id, two.id, blocked.id] });
+  const initial = settings(db);
+  assert.ok(saveSettings(db, { ...initial, deliveryMode: "direct", hourlyLimit: 1 }).ok);
+  assert.equal(reviewCampaign(db, draft.id).replyTo, "sender@example.test");
+  assert.ok(planCampaign(db, null, draft.id, {
+    localDate: "2099-01-01T10:00", timezone: "Asia/Kolkata",
+  }).ok);
+  assert.ok(saveSettings(db, { ...initial, hourlyLimit: 1 }).ok);
+  const { messages, checks, options } = mockDelivery();
+  const worker = createDeliveryWorker(db, options);
+  await worker.tick();
+  assert.equal(messages.length, 0);
+  db.prepare("UPDATE campaigns SET scheduled_at = '2000'").run();
+  await worker.tick();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].replyTo, "sender@example.test");
+  const suppress = [one, two, blocked].find((item) => item.email !== messages[0].to.address);
+  db.prepare("UPDATE contacts SET subscription_status='unsubscribed' WHERE id=?").run(suppress.id);
+  db.prepare("UPDATE email_logs SET created_at = ? WHERE kind='attempt'").run(new Date(Date.now() - 60000).toISOString());
+  await worker.tick();
+  assert.equal(messages.length, 1);
+  for (let i = 0; i < 2; i++) {
+    db.prepare("UPDATE email_logs SET created_at = '2000' WHERE kind='attempt'").run();
+    await worker.tick();
+  }
+  assert.deepEqual(checks, []);
+  assert.equal(messages.length, 2);
+  assert.ok(messages.every((mail) => mail.to.address !== suppress.email));
+  assert.deepEqual(campaignMetrics(db, draft.id).states, { skipped: 1, submitted: 2 });
+});
+
+test("old public queues stay public until explicitly converted and resumed individually", async (t) => {
+  const { db, campaign, contact } = fixture(t);
+  const ids = [contact("one@example.test", "One").id, contact("two@example.test", "Two").id];
+  const first = campaign({ contactIds: ids });
+  const duplicate = campaign({ contactIds: ids });
+  for (const { id } of [first, duplicate]) assert.ok(planCampaign(db, null, id).ok);
+  db.prepare("UPDATE campaigns SET delivery_config=json_remove(delivery_config, '$.deliveryMode')").run();
+  const original = db.prepare("SELECT * FROM campaign_recipients ORDER BY id").all();
+  assert.ok(saveSettings(db, {
+    ...settings(db), deliveryMode: "direct", publicUrl: "invalid", trackOpen: false,
+  }).ok);
+  assert.equal(settings(db).publicUrl, "https://public.example.test");
+  assert.equal(settings(db).trackOpen, true);
+  const { messages, checks, options } = mockDelivery();
+  const worker = createDeliveryWorker(db, options);
+  for (let i = 0; i < 4; i++) await worker.tick();
+  assert.deepEqual(checks, ["https://public.example.test"]);
+  assert.equal(messages.length, 0);
+  assert.equal(campaignMetrics(db, first.id).canSwitchToDirect, true);
+  assert.ok(controlCampaign(db, null, first.id, "switchToDirect").ok);
+  assert.equal(getCampaign(db, first.id).campaign.status, "paused");
+  assert.equal(getCampaign(db, first.id).campaign.deliveryMode, "direct");
+  assert.equal(getCampaign(db, duplicate.id).campaign.deliveryMode, "public");
+  assert.deepEqual(db.prepare("SELECT * FROM campaign_recipients ORDER BY id").all(), original);
+  await worker.tick();
+  assert.equal(messages.length, 0);
+  assert.ok(controlCampaign(db, null, first.id, "resume").ok);
+  await worker.tick();
+  db.prepare("UPDATE email_logs SET created_at = '2000' WHERE kind='attempt'").run();
+  await worker.tick();
+  assert.equal(new Set(messages.map((mail) => mail.to.address)).size, 2);
+  assert.equal(messages.length, 2);
+  assert.equal(campaignMetrics(db, first.id).campaign.status, "completed");
+  assert.deepEqual(campaignMetrics(db, duplicate.id).states, { pending: 2 });
+  assert.equal(controlCampaign(db, null, first.id, "switchToDirect").ok, false);
+});
+
+test("a public check in flight cannot claim a converted campaign using old content", async (t) => {
+  const { db, campaign, contact } = fixture(t);
+  const draft = campaign({ contactIds: [contact("one@example.test", "One").id] });
+  assert.ok(planCampaign(db, null, draft.id).ok);
+  const { options, messages } = mockDelivery();
+  const check = Promise.withResolvers();
+  options.checkPublicService = () => check.promise;
+  const worker = createDeliveryWorker(db, options);
+  const running = worker.tick();
+  assert.ok(controlCampaign(db, null, draft.id, "pause").ok);
+  assert.ok(controlCampaign(db, null, draft.id, "switchToDirect").ok);
+  assert.ok(controlCampaign(db, null, draft.id, "resume").ok);
+  check.resolve(true);
+  await running;
+  assert.equal(messages.length, 0);
+  await worker.tick();
+  assert.match(messages[0].headers["List-Unsubscribe"], /mailto:/);
+});
+
+test("Direct SMTP keeps delivery validation and rejects unsafe mode changes", async (t) => {
+  const { db, campaign, contact } = fixture(t);
+  const draft = campaign({ contactIds: [contact("one@example.test", "One").id] });
+  const input = { ...settings(db), deliveryMode: "direct" };
+  assert.equal(saveSettings(db, { ...input, deliveryMode: "invalid" }).ok, false);
+  assert.equal(planCampaign(db, null, draft.id, { deliveryMode: "direct" }).ok, false);
+  assert.ok(saveSettings(db, { ...input, businessAddress: "" }).ok);
+  assert.match(planCampaign(db, null, draft.id).error, /business address/);
+  assert.ok(saveSettings(db, input).ok);
+  db.prepare("UPDATE smtp_accounts SET connection_status = 'failed'").run();
+  assert.match(planCampaign(db, null, draft.id).error, /SMTP/);
+  db.prepare("UPDATE smtp_accounts SET connection_status = 'connected', reply_to_email='info@example.test?bcc=other'").run();
+  assert.match(planCampaign(db, null, draft.id).error, /reply-to/);
+  db.prepare("UPDATE smtp_accounts SET reply_to_email='support@example.test'").run();
+  assert.equal(reviewCampaign(db, draft.id).replyTo, "support@example.test");
+  setSetting(db, "deliveryMode", "public");
+  assert.ok(planCampaign(db, null, draft.id).ok);
+  db.prepare("UPDATE email_queue SET attempts=1").run();
+  assert.equal(campaignMetrics(db, draft.id).canSwitchToDirect, false);
+  assert.equal(controlCampaign(db, null, draft.id, "switchToDirect").ok, false);
+  assert.equal(getCampaign(db, draft.id).campaign.deliveryMode, "public");
 });

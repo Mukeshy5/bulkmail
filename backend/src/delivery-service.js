@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import sanitizeHtml from 'sanitize-html';
+import { z } from 'zod';
 import { campaignAudience, resolveAudience } from './audience-service.js';
 import { notify, recordActivity, settings } from './operations.js';
 import { createAccountTransport } from './smtp-service.js';
@@ -100,6 +101,20 @@ export function scheduleDate(input, timezone) {
     : null;
 }
 
+const mailbox = z.email().max(254);
+
+// Apply the mode to a copy so a queued campaign never follows later settings.
+function directContent(content) {
+  return {
+    ...content,
+    deliveryMode: 'direct',
+    replyTo: content.replyTo || content.from,
+    publicUrl: '',
+    trackOpen: false,
+    trackClick: false,
+  };
+}
+
 function deliveryConfig(db, campaign, test = false) {
   const account = db
     .prepare(
@@ -122,29 +137,34 @@ function deliveryConfig(db, campaign, test = false) {
     );
   if (!subject || !html)
     return problem('Add a subject and select a template or provide HTML.');
-  if (!test && (!config.businessAddress || !config.publicUrl))
-    return problem(
-      'Set a business address and public HTTPS service in Settings.',
-    );
+  const direct = config.deliveryMode === 'direct';
+  if (!test && !config.businessAddress)
+    return problem('Set a business address in Settings.');
+  if (!test && !direct && !config.publicUrl)
+    return problem('Set a public HTTPS origin or choose Direct SMTP in Settings.');
+  const content = {
+    deliveryMode: 'public',
+    subject,
+    html,
+    text:
+      campaign.custom_html && campaign.custom_html !== template?.html_body
+        ? ''
+        : template?.text_body || '',
+    previewText: campaign.preview_text,
+    address: config.businessAddress,
+    sender: campaign.sender_name || account.sender_name,
+    from: campaign.sender_email || account.sender_email,
+    replyTo: campaign.reply_to_email || account.reply_to_email,
+    publicUrl: config.publicUrl,
+    trackOpen: config.trackOpen,
+    trackClick: config.trackClick,
+  };
+  if (direct && !mailbox.safeParse(content.replyTo || content.from).success)
+    return problem('Enter a valid reply-to email for unsubscribe requests.');
   return {
     ok: true,
     account,
-    content: {
-      subject,
-      html,
-      text:
-        campaign.custom_html && campaign.custom_html !== template?.html_body
-          ? ''
-          : template?.text_body || '',
-      previewText: campaign.preview_text,
-      address: config.businessAddress,
-      sender: campaign.sender_name || account.sender_name,
-      from: campaign.sender_email || account.sender_email,
-      replyTo: campaign.reply_to_email || account.reply_to_email,
-      publicUrl: config.publicUrl,
-      trackOpen: config.trackOpen,
-      trackClick: config.trackClick,
-    },
+    content: direct ? directContent(content) : content,
   };
 }
 
@@ -156,6 +176,8 @@ export function reviewCampaign(db, id) {
   return {
     ok: true,
     count,
+    deliveryMode: config.content?.deliveryMode,
+    replyTo: config.content?.replyTo,
     issues: [
       ...(config.ok ? [] : [config.error]),
       ...(!count
@@ -170,7 +192,12 @@ const log = (db, recipient, kind, detail) =>
     .prepare('INSERT INTO email_logs VALUES (?, ?, ?, ?, ?)')
     .run(randomUUID(), recipient, kind, detail, nowIso());
 
-export function planCampaign(db, actor, id, { localDate, timezone } = {}) {
+export function planCampaign(
+  db,
+  actor,
+  id,
+  { localDate, timezone, deliveryMode } = {},
+) {
   const scheduledAt = localDate ? scheduleDate(localDate, timezone) : null;
   if (localDate && (!scheduledAt || scheduledAt <= nowIso())) {
     return problem(
@@ -186,6 +213,11 @@ export function planCampaign(db, actor, id, { localDate, timezone } = {}) {
         return problem('This campaign cannot be scheduled or queued.');
       const result = deliveryConfig(db, campaign);
       if (!result.ok) return result;
+      if (
+        deliveryMode !== undefined &&
+        deliveryMode !== result.content.deliveryMode
+      )
+        return problem('Delivery mode changed. Review the campaign again.');
       const audience = resolveAudience(db, campaignAudience(db, id));
       if (!audience.length)
         return problem('There are no eligible, subscribed recipients.');
@@ -238,6 +270,7 @@ function enqueue(db, id, audience, now) {
 export function controlCampaign(db, actor, id, action) {
   const transitions = {
     pause: [['processing', 'sending'], 'paused'],
+    switchToDirect: [['processing', 'paused'], 'paused'],
     resume: [['paused'], 'processing'],
     cancel: [['scheduled', 'processing', 'sending', 'paused'], 'cancelled'],
   };
@@ -246,11 +279,47 @@ export function controlCampaign(db, actor, id, action) {
   return db
     .transaction(() => {
       const campaign = db
-        .prepare('SELECT id, status, name FROM campaigns WHERE id = ?')
+        .prepare(
+          'SELECT id, status, name, started_at, delivery_config FROM campaigns WHERE id = ?',
+        )
         .get(id);
       if (!campaign || !transition[0].includes(campaign.status))
         return problem('This action is unavailable for the campaign status.');
       const now = nowIso();
+      if (action === 'switchToDirect') {
+        const content = JSON.parse(campaign.delivery_config || 'null');
+        if (
+          !content?.address ||
+          content.deliveryMode === 'direct' ||
+          campaign.started_at
+        )
+          return problem(
+            'Only an unstarted public campaign can switch to Direct SMTP.',
+          );
+        const queue = db
+          .prepare(
+            "SELECT count(*) AS total, sum(q.state = 'pending' AND q.attempts = 0 AND q.submitted_at IS NULL) AS untouched " +
+              'FROM email_queue q JOIN campaign_recipients r ON r.id = q.recipient_id WHERE r.campaign_id = ?',
+          )
+          .get(id);
+        if (!queue.total || queue.untouched !== queue.total)
+          return problem(
+            'This queue has already processed recipients and cannot switch modes.',
+          );
+        const direct = directContent(content);
+        if (!mailbox.safeParse(direct.replyTo).success)
+          return problem(
+            'This campaign needs a valid reply-to email. Create a new draft.',
+          );
+        db.prepare('UPDATE campaigns SET delivery_config = ? WHERE id = ?').run(
+          JSON.stringify(direct),
+          id,
+        );
+        // Clear the public-service retry delay. Only an explicit resume may send.
+        db.prepare(
+          'UPDATE email_queue SET next_at = ?, updated_at = ? WHERE recipient_id IN (SELECT id FROM campaign_recipients WHERE campaign_id = ?)',
+        ).run(now, now, id);
+      }
       db.prepare(
         'UPDATE campaigns SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?',
       ).run(transition[1], now, action === 'cancel' ? now : null, id);
@@ -326,9 +395,14 @@ function trackedHtml(db, delivery, recipient, unsubscribe, html) {
 }
 
 async function message(db, delivery, contact, recipient = null) {
-  const unsubscribe = recipient
-    ? delivery.publicUrl + '/u/' + recipient.token
-    : '#unsubscribe-test';
+  const direct = delivery.deliveryMode === 'direct';
+  const unsubscribe = direct
+    ? 'mailto:' +
+      encodeURIComponent(delivery.replyTo).replace('%40', '@') +
+      '?subject=UNSUBSCRIBE'
+    : recipient
+      ? delivery.publicUrl + '/u/' + recipient.token
+      : '#unsubscribe-test';
   let html = sanitizeEmailMarkup(
     personalize(delivery.html, contact, unsubscribe, true),
   );
@@ -340,20 +414,23 @@ async function message(db, delivery, contact, recipient = null) {
       html;
   }
   const disclosure =
-    recipient && (delivery.trackOpen || delivery.trackClick)
+    !direct && recipient && (delivery.trackOpen || delivery.trackClick)
       ? ' · Engagement tracking is enabled for this email.'
       : '';
+  const replyInstructions = 'To unsubscribe, reply with UNSUBSCRIBE or email ';
+  const link = '<a href="' + escapeHtml(unsubscribe) + '">';
   const footer =
     '<p>' +
     escapeHtml(delivery.sender) +
     ' · ' +
     escapeHtml(delivery.address) +
-    ' · <a href="' +
-    unsubscribe +
-    '">Unsubscribe</a>' +
-    disclosure +
+    ' · ' +
+    (direct
+      ? replyInstructions + link + escapeHtml(delivery.replyTo) + '</a>.'
+      : link + 'Unsubscribe</a>' + disclosure) +
     '</p>';
-  if (recipient) html = trackedHtml(db, delivery, recipient, unsubscribe, html);
+  if (recipient && !direct)
+    html = trackedHtml(db, delivery, recipient, unsubscribe, html);
   html += footer;
   const text =
     delivery.text ||
@@ -377,9 +454,10 @@ async function message(db, delivery, contact, recipient = null) {
       delivery.sender +
       '\n' +
       delivery.address +
-      '\nUnsubscribe: ' +
-      unsubscribe +
-      disclosure,
+      '\n' +
+      (direct
+        ? replyInstructions + delivery.replyTo + '.'
+        : 'Unsubscribe: ' + unsubscribe + disclosure),
     html,
     attachments: await mediaAttachments(db, html),
     attachDataUrls: true,
@@ -389,7 +467,9 @@ async function message(db, delivery, contact, recipient = null) {
     headers: recipient
       ? {
           'List-Unsubscribe': '<' + unsubscribe + '>',
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          ...(!direct && {
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          }),
         }
       : {},
   };
@@ -603,6 +683,30 @@ export function createDeliveryWorker(
   let pending = null;
   let timer = null;
   const publicChecks = new Map();
+  async function publicReady(url, instance, campaignName) {
+    const previous = publicChecks.get(url);
+    if (previous && Date.now() < previous.until) return previous.ready;
+    let ready;
+    try {
+      ready = await checkPublicService(url, instance);
+    } catch {
+      ready = false;
+    }
+    publicChecks.set(url, {
+      ready,
+      until: Date.now() + (ready ? 30000 : 60000),
+    });
+    if (!ready && previous?.ready !== false)
+      notify(
+        db,
+        'campaign.service',
+        'Sending is waiting for the public service to reconnect for ' +
+          campaignName +
+          '.',
+      );
+    return ready;
+  }
+
   async function run() {
     const now = nowIso();
     db.transaction(() => {
@@ -612,57 +716,52 @@ export function createDeliveryWorker(
     const recipient = nextRecipient(db, now);
     if (!recipient) return;
     const config = JSON.parse(recipient.delivery_config || 'null');
-    const instance = settings(db).publicInstance;
+    // Snapshots created before delivery modes always require the public service.
+    const direct = config?.deliveryMode === 'direct';
+    const instance = !direct && settings(db).publicInstance;
     const account = db
       .prepare(
         "SELECT * FROM smtp_accounts WHERE id = ? AND is_enabled = 1 AND connection_status = 'connected' AND encryption != 'none'",
       )
       .get(recipient.smtp_account_id);
-    if (!config || !account || !instance) {
+    if (
+      !account ||
+      !config ||
+      (direct
+        ? !config.address || !mailbox.safeParse(config.replyTo).success
+        : !instance || !config.publicUrl)
+    ) {
       db.prepare(
         "UPDATE campaigns SET status = 'paused', updated_at = ? WHERE id = ?",
       ).run(now, recipient.campaign_id);
       notify(
         db,
         'smtp.error',
-        recipient.name + ' is paused. Check SMTP and public service settings.',
+        recipient.name +
+          (direct
+            ? ' is paused. Check SMTP, business address and reply-to email.'
+            : ' is paused. Check SMTP and public service settings.'),
       );
       return;
     }
 
-    const previous = publicChecks.get(config.publicUrl);
-    let ready = previous?.ready;
-    if (!previous || Date.now() >= previous.until) {
-      try {
-        ready = await checkPublicService(config.publicUrl, instance);
-      } catch {
-        ready = false;
-      }
-      publicChecks.set(config.publicUrl, {
-        ready,
-        until: Date.now() + (ready ? 30000 : 60000),
-      });
-      if (!ready && previous?.ready !== false)
-        notify(
-          db,
-          'campaign.service',
-          'Sending is waiting for the public service to reconnect for ' +
-            recipient.name +
-            '.',
-        );
-    }
-    if (!ready) {
-      db.prepare(
-        "UPDATE email_queue SET next_at = ? WHERE recipient_id = ? AND state = 'pending'",
-      ).run(new Date(Date.now() + 60000).toISOString(), recipient.id);
-      return;
-    }
+    const ready =
+      direct || (await publicReady(config.publicUrl, instance, recipient.name));
     const claim = db
       .transaction(() => {
+        // A user can change the queued mode while the HTTPS request is in flight.
         const campaign = db
-          .prepare('SELECT status FROM campaigns WHERE id = ?')
-          .get(recipient.campaign_id);
+          .prepare(
+            'SELECT status FROM campaigns WHERE id = ? AND delivery_config = ?',
+          )
+          .get(recipient.campaign_id, recipient.delivery_config);
         if (!['processing', 'sending'].includes(campaign?.status)) return null;
+        if (!ready) {
+          db.prepare(
+            "UPDATE email_queue SET next_at = ? WHERE recipient_id = ? AND state = 'pending'",
+          ).run(new Date(Date.now() + 60000).toISOString(), recipient.id);
+          return null;
+        }
         const contact = db
           .prepare(
             "SELECT c.* FROM contacts c WHERE c.id = ? AND c.email = ? AND c.subscription_status = 'subscribed' " +

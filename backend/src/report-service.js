@@ -1,4 +1,5 @@
 import { campaignAudience, resolveAudience } from './audience-service.js';
+import { settings } from './operations.js';
 
 export const reportTypes = [
   'campaigns',
@@ -37,7 +38,7 @@ export function campaignMetrics(db, id) {
   if (!campaign) return null;
   const queue = db
     .prepare(
-      'SELECT q.state, count(*) AS count FROM email_queue q JOIN campaign_recipients r ON r.id = q.recipient_id WHERE r.campaign_id = ? GROUP BY q.state',
+      'SELECT q.state, count(*) AS count, max(q.attempts) AS attempts FROM email_queue q JOIN campaign_recipients r ON r.id = q.recipient_id WHERE r.campaign_id = ? GROUP BY q.state',
     )
     .all(id);
   const events = db
@@ -55,6 +56,7 @@ export function campaignMetrics(db, id) {
     events.map((row) => [row.kind, row.unique_count]),
   );
   const tracking = JSON.parse(campaign.delivery_config || '{}');
+  const direct = tracking.deliveryMode === 'direct';
   const submitted = states.submitted || 0;
   const rate = (enabled, kind) =>
     enabled && submitted
@@ -67,6 +69,16 @@ export function campaignMetrics(db, id) {
       : 0);
   return {
     campaign,
+    deliveryMode: direct ? 'direct' : 'public',
+    replyTo: tracking.replyTo || tracking.from,
+    hourlyLimit: settings(db).hourlyLimit,
+    canSwitchToDirect:
+      !direct &&
+      !campaign.started_at &&
+      ['processing', 'paused'].includes(campaign.status) &&
+      queue.length === 1 &&
+      queue[0].state === 'pending' &&
+      !queue[0].attempts,
     audience: campaignAudience(db, id),
     states,
     events,
@@ -74,8 +86,8 @@ export function campaignMetrics(db, id) {
     bounced: eventCounts.bounce || 0,
     unsubscribed: eventCounts.unsubscribe || 0,
     rates: {
-      open: rate(tracking.trackOpen, 'open'),
-      click: rate(tracking.trackClick, 'click'),
+      open: rate(!direct && tracking.trackOpen, 'open'),
+      click: rate(!direct && tracking.trackClick, 'click'),
     },
     logs,
     total,

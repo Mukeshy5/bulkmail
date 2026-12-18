@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 const defaults = {
   businessAddress: '',
+  deliveryMode: 'public',
   publicUrl: '',
   intervalSeconds: 5,
   hourlyLimit: 100,
@@ -24,11 +25,17 @@ export function settings(db) {
 }
 
 export function saveSettings(db, input) {
+  const current = settings(db);
+  const deliveryMode = input?.deliveryMode ?? current.deliveryMode;
+  if (!['public', 'direct'].includes(deliveryMode))
+    return { ok: false, error: 'Select a valid delivery mode.' };
+  // Direct SMTP hides the public fields. Keep their last saved values for later.
+  const direct = deliveryMode === 'direct';
   const publicUrl =
-    typeof input?.publicUrl === 'string'
+    !direct && typeof input?.publicUrl === 'string'
       ? input.publicUrl.trim().replace(/\/+$/, '')
-      : '';
-  if (publicUrl) {
+      : current.publicUrl;
+  if (!direct && publicUrl) {
     let url;
     try {
       url = new URL(publicUrl);
@@ -76,11 +83,12 @@ export function saveSettings(db, input) {
     };
   const next = {
     businessAddress,
+    deliveryMode,
     publicUrl,
     intervalSeconds,
     hourlyLimit,
-    trackOpen: input.trackOpen === true,
-    trackClick: input.trackClick === true,
+    trackOpen: direct ? current.trackOpen : input.trackOpen === true,
+    trackClick: direct ? current.trackClick : input.trackClick === true,
     desktopNotifications: input.desktopNotifications === true,
     autoBackup: input.autoBackup === true,
     theme: input.theme === 'dark' ? 'dark' : 'light',

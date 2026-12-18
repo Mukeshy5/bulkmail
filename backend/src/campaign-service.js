@@ -36,6 +36,9 @@ function campaignFromRow(database, row) {
     smtpAccountId: row.smtp_account_id,
     smtpAccountName: row.smtp_account_name,
     status,
+    deliveryMode: row.delivery_config
+      ? JSON.parse(row.delivery_config).deliveryMode ?? 'public'
+      : null,
     ...campaignAudience(database, row.id),
     previewText: row.preview_text,
     customHtml: row.custom_html,

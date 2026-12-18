@@ -342,6 +342,7 @@ function SystemSettings({ onSignOut }) {
   const [revision, setRevision] = useState(0);
   const query = useQuery('settings', undefined, revision);
   const [form, setForm] = useState(null);
+  const direct = form?.deliveryMode === 'direct';
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -373,7 +374,7 @@ function SystemSettings({ onSignOut }) {
       <ErrorText text={error} />
       {form && (
         <section className="studio-card">
-          <h2>Sending and public service</h2>
+          <h2>Campaign delivery</h2>
           <form
             className="studio-form"
             onSubmit={(e) => {
@@ -381,6 +382,32 @@ function SystemSettings({ onSignOut }) {
               run('saveSettings', form, 'Settings saved.');
             }}
           >
+            <Field label="Delivery mode" wide>
+              <select
+                value={form.deliveryMode ?? 'public'}
+                onChange={(e) => update('deliveryMode', e.target.value)}
+                disabled={!form.deliveryMode}
+              >
+                <option value="direct">Direct SMTP</option>
+                <option value="public">SMTP with public service</option>
+              </select>
+            </Field>
+            {!form.deliveryMode && (
+              <p className="studio-wide studio-error">
+                Restart the updated backend to enable Direct SMTP.
+              </p>
+            )}
+            <div className="studio-muted studio-wide">
+              <p>
+                {direct
+                  ? 'Send without a website. Monitor the reply inbox and add unsubscribe requests to Reporting → Suppression list. Open and click tracking are off.'
+                  : 'Use your public HTTPS service for automatic unsubscribe links and optional tracking.'}
+              </p>
+              <p>
+                Queued and scheduled campaigns keep their saved mode. To switch
+                an unstarted queue, open Campaigns → Statistics.
+              </p>
+            </div>
             <Field label="Business address" wide>
               <textarea
                 value={form.businessAddress}
@@ -388,14 +415,16 @@ function SystemSettings({ onSignOut }) {
                 onChange={(e) => update('businessAddress', e.target.value)}
               />
             </Field>
-            <Field label="Public HTTPS origin" wide>
-              <input
-                type="url"
-                placeholder="https://mail.example.com"
-                value={form.publicUrl}
-                onChange={(e) => update('publicUrl', e.target.value)}
-              />
-            </Field>
+            {!direct && (
+              <Field label="Public HTTPS origin" wide>
+                <input
+                  type="url"
+                  placeholder="https://mail.example.com"
+                  value={form.publicUrl}
+                  onChange={(e) => update('publicUrl', e.target.value)}
+                />
+              </Field>
+            )}
             <Field label="Seconds between submissions">
               <input
                 type="number"
@@ -417,8 +446,12 @@ function SystemSettings({ onSignOut }) {
               />
             </Field>
             {[
-              ['trackOpen', 'Track opens'],
-              ['trackClick', 'Track clicks'],
+              ...(!direct
+                ? [
+                    ['trackOpen', 'Track opens'],
+                    ['trackClick', 'Track clicks'],
+                  ]
+                : []),
               ['desktopNotifications', 'Desktop notifications'],
               ['autoBackup', 'Daily automatic backups'],
             ].map(([key, label]) => (
@@ -435,18 +468,20 @@ function SystemSettings({ onSignOut }) {
               <Action primary type="submit" disabled={busy}>
                 Save settings
               </Action>
-              <Action
-                disabled={busy}
-                onClick={() =>
-                  run(
-                    'checkPublic',
-                    undefined,
-                    'Public service connected to this workspace.',
-                  )
-                }
-              >
-                Test public service
-              </Action>
+              {!direct && (
+                <Action
+                  disabled={busy}
+                  onClick={() =>
+                    run(
+                      'checkPublic',
+                      undefined,
+                      'Public service connected to this workspace.',
+                    )
+                  }
+                >
+                  Test public service
+                </Action>
+              )}
             </div>
           </form>
         </section>
