@@ -129,6 +129,7 @@ export function PreviewDialog({
         <EmailPreviewFrame
           htmlBody={html}
           title={title}
+          scrollable
           showRemoteImages={remote}
           recipient={recipient}
           className="email-device-preview"

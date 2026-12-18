@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { access, mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -50,6 +51,18 @@ function getMediaRow(db, id) {
   return typeof id === 'string' && mediaIdPattern.test(id)
     ? db.prepare('SELECT * FROM email_media WHERE id = ?').get(id)
     : undefined;
+}
+
+export function footerLogo(db, id) {
+  const row = getMediaRow(db, id);
+  if (!row || !existsSync(mediaPath(db, id))) return null;
+  // A fixed width also keeps the logo small in clients that ignore max-height.
+  const width = Math.min(
+    144,
+    row.width,
+    Math.round((80 * row.width) / row.height),
+  );
+  return { id, width: Math.max(1, width) };
 }
 
 export function listMedia(db, input) {

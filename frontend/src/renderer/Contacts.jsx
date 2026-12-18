@@ -832,6 +832,16 @@ function ContactEditor({ contact, onClose, onSaved }) {
   }));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const needsConsent =
+    form.subscriptionStatus === 'subscribed' &&
+    (contact?.subscriptionStatus !== 'subscribed' ||
+      contact.email !== form.email.trim().toLowerCase());
+  const today = new Date();
+  const localDate = new Date(
+    today.getTime() - today.getTimezoneOffset() * 60000,
+  )
+    .toISOString()
+    .slice(0, 10);
 
   function update(event) {
     setForm({ ...form, [event.target.name]: event.target.value });
@@ -841,11 +851,24 @@ function ContactEditor({ contact, onClose, onSaved }) {
     event.preventDefault();
     setError('');
     if (!event.currentTarget.reportValidity()) return;
+    const input = { ...form };
+    if (needsConsent) {
+      const fields = new FormData(event.currentTarget);
+      input.consentSource = fields.get('consentSource').trim();
+      input.consentAt = fields.get('consentAt');
+      if (!input.consentSource) {
+        setError('Enter how this contact agreed to receive emails.');
+        return;
+      }
+      const evidence = fields.get('consentEvidence').trim();
+      if (evidence || contact?.email !== form.email.trim().toLowerCase())
+        input.consentEvidence = evidence;
+    }
     setBusy(true);
     try {
       const result = contact?.id
-        ? await window.bulkMail.contacts.update(contact.id, form)
-        : await window.bulkMail.contacts.create(form);
+        ? await window.bulkMail.contacts.update(contact.id, input)
+        : await window.bulkMail.contacts.create(input);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -862,16 +885,13 @@ function ContactEditor({ contact, onClose, onSaved }) {
 
   const inputClass =
     'mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100';
-  const editableStatuses = statusOptions.filter(
-    ([value]) => value !== 'subscribed' || Boolean(contact?.id),
-  );
 
   return (
     <Modal
       title={contact?.id ? 'Edit contact' : 'Add contact'}
       eyebrow="Contact record"
       onClose={onClose}
-      size="max-w-2xl"
+      size="max-w-2xl max-h-full overflow-y-auto"
     >
       <form className="mt-6" onSubmit={submit}>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -930,18 +950,53 @@ function ContactEditor({ contact, onClose, onSaved }) {
               value={form.subscriptionStatus}
               onChange={update}
             >
-              {editableStatuses.map(([value, label]) => (
+              {statusOptions.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
             </select>
           </label>
+          {needsConsent && (
+            <>
+              <label className="text-sm font-medium text-slate-700">
+                Consent source
+                <input
+                  className={inputClass}
+                  name="consentSource"
+                  placeholder="e.g. Website signup form"
+                  maxLength={255}
+                  required
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700">
+                Consent date
+                <input
+                  className={inputClass}
+                  name="consentAt"
+                  type="date"
+                  max={localDate}
+                  required
+                />
+              </label>
+              <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+                Consent evidence (optional)
+                <input
+                  className={inputClass}
+                  name="consentEvidence"
+                  maxLength={1000}
+                  placeholder="Form reference or sign-up details"
+                />
+              </label>
+            </>
+          )}
         </div>
-        <p className="mt-2 text-xs text-slate-500">
-          New contacts start as Pending consent. A contact can be marked
-          Subscribed only when consent has been recorded.
-        </p>
+        {(needsConsent || form.subscriptionStatus === 'pending') && (
+          <p className="mt-2 text-xs text-slate-500">
+            Choose Subscribed if you know how and when this address opted in.
+            Otherwise, save it as Pending consent.
+          </p>
+        )}
         <p className="mt-3 min-h-5 text-sm text-rose-600" role="alert">
           {error}
         </p>

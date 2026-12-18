@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export const sampleRecipient = {
   first_name: 'Alex',
@@ -48,8 +48,9 @@ export function previewDocument(
     '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src ' +
     images +
     "; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head>" +
-    // Let the frame scroll without activating links in the email.
-    (scrollable ? '<body inert style="margin:0">' : '<body style="margin:0">') +
+    (scrollable
+      ? '<body inert style="margin:0;display:flow-root;height:auto!important;min-height:0!important">'
+      : '<body style="margin:0">') +
     previewHtml +
     '</body></html>'
   );
@@ -64,8 +65,41 @@ export default function EmailPreviewFrame({
   recipient,
   style,
   loading,
+  children,
 }) {
   const [local, setLocal] = useState(null);
+  const frame = useRef(null);
+  useEffect(() => {
+    if (!scrollable) return;
+    const element = frame.current;
+    // Electron can route wheel events to the host instead of the sandboxed
+    // document. Measure the email and let a normal, focusable div scroll it.
+    function fitMessage() {
+      const doc = element.contentDocument;
+      if (!doc?.body) return;
+      doc.documentElement.style.setProperty('overflow', 'hidden', 'important');
+      element.style.width = '100%';
+      element.style.height = '1px';
+      if (doc.documentElement.scrollWidth > element.clientWidth)
+        element.style.width = doc.documentElement.scrollWidth + 'px';
+      element.style.height =
+        Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight) +
+        'px';
+    }
+    let width;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      fitMessage();
+    });
+    observer.observe(element.parentElement);
+    element.addEventListener('load', fitMessage);
+    fitMessage();
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('load', fitMessage);
+    };
+  }, [scrollable]);
   useEffect(() => {
     if (
       !htmlBody?.includes('cid:bulkmail-media-') ||
@@ -84,13 +118,19 @@ export default function EmailPreviewFrame({
       active = false;
     };
   }, [htmlBody]);
-  return (
+  const preview = (
     <iframe
-      className={scrollable ? className : 'pointer-events-none ' + className}
-      style={style}
+      ref={frame}
+      className={
+        scrollable
+          ? 'email-preview-content'
+          : 'pointer-events-none ' + className
+      }
+      style={scrollable ? undefined : style}
       title={title}
       loading={loading}
-      sandbox=""
+      tabIndex={-1}
+      sandbox={scrollable ? 'allow-same-origin' : ''}
       srcDoc={previewDocument(
         local?.original === htmlBody ? local.html : htmlBody,
         showRemoteImages,
@@ -98,5 +138,18 @@ export default function EmailPreviewFrame({
         scrollable,
       )}
     />
+  );
+  if (!scrollable) return preview;
+  return (
+    <div
+      role="region"
+      aria-label={title}
+      tabIndex={0}
+      className={'email-preview-scroll ' + className}
+      style={style}
+    >
+      {preview}
+      {children}
+    </div>
   );
 }

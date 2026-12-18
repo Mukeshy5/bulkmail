@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import EmailPreviewFrame from './EmailPreview.jsx';
+import { MediaLibrary, useMediaImage } from './EmailStudioDialogs.jsx';
 import { Modal, PageHeading, formatDate, useToast } from './ui.jsx';
 import {
   Action,
@@ -29,6 +30,8 @@ const empty = {
   previewText: '',
   templateId: '',
   customHtml: '',
+  footerLogoId: null,
+  footerDetails: '',
 };
 const kinds = [
   'marketing',
@@ -339,8 +342,28 @@ export default function Campaigns({
   );
 }
 
+function FooterPreview({ campaign }) {
+  const logo = useMediaImage(campaign.footerLogoId);
+  if (!campaign.footerLogoId && !campaign.footerDetails?.trim()) return null;
+  return (
+    <div className="bg-white px-3 pt-4 pb-2 text-center text-sm text-slate-700">
+      {logo && (
+        <img
+          className="mx-auto mb-2 max-h-20 max-w-36 object-contain"
+          src={logo}
+          alt="Campaign footer logo"
+        />
+      )}
+      <p className="break-words whitespace-pre-line">
+        {campaign.footerDetails?.trim()}
+      </p>
+    </div>
+  );
+}
+
 function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
   const [step, setStep] = useState(0);
+  const [choosingLogo, setChoosingLogo] = useState(false);
   const [form, setForm] = useState({
     ...empty,
     ...draft,
@@ -447,6 +470,18 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
       setBusy(false);
     }
   }
+
+  if (choosingLogo)
+    return (
+      <MediaLibrary
+        canEdit
+        onClose={() => setChoosingLogo(false)}
+        onPick={(image) => {
+          set('footerLogoId', image.id);
+          setChoosingLogo(false);
+        }}
+      />
+    );
 
   return (
     <Modal
@@ -641,6 +676,34 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
                 ))}
               </select>
             </Field>
+            <fieldset className="studio-wide space-y-3 rounded-lg border border-slate-200 p-3">
+              <legend className="px-1 text-sm font-semibold">
+                Email footer
+              </legend>
+              <div className="studio-actions">
+                <Action onClick={() => setChoosingLogo(true)}>
+                  {form.footerLogoId ? 'Change logo' : 'Add logo'}
+                </Action>
+                {form.footerLogoId && (
+                  <Action danger onClick={() => set('footerLogoId', null)}>
+                    Remove logo
+                  </Action>
+                )}
+              </div>
+              <Field label="Company or contact details (optional)" wide>
+                <textarea
+                  rows={3}
+                  maxLength={500}
+                  placeholder="Company name, phone, email or website"
+                  {...text('footerDetails')}
+                />
+              </Field>
+              <FooterPreview campaign={form} />
+              <p className="studio-muted">
+                These appear above the sender address and unsubscribe
+                instructions.
+              </p>
+            </fieldset>
             <details className="studio-wide rounded-lg border border-slate-200 p-3">
               <summary className="cursor-pointer text-sm font-medium text-slate-700">
                 Advanced sender and content options
@@ -707,7 +770,9 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
                 scrollable
                 className="studio-email-frame"
                 htmlBody={form.customHtml || template.htmlBody}
-              />
+              >
+                <FooterPreview campaign={form} />
+              </EmailPreviewFrame>
             )}
           </div>
         )}
@@ -905,7 +970,9 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
             scrollable
             className="studio-email-frame"
             htmlBody={html}
-          />
+          >
+            <FooterPreview campaign={row} />
+          </EmailPreviewFrame>
         )}
       </div>
     </Modal>

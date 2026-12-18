@@ -25,7 +25,15 @@ import {
   updateEmailTemplate,
 } from '../src/email-template-service.js';
 import { inspectEmail } from '../src/email-validation.js';
-import { sendTemplateTest } from '../src/delivery-service.js';
+import nodemailer from 'nodemailer';
+import {
+  createDeliveryWorker, planCampaign, reviewCampaign, sendCampaignTest, sendTemplateTest,
+} from '../src/delivery-service.js';
+import {
+  createCampaignDraft, duplicateCampaignDraft, updateCampaignDraft,
+} from '../src/campaign-service.js';
+import { createContact } from '../src/contacts-service.js';
+import { saveSettings } from '../src/operations.js';
 
 const node = (type, values = {}) => ({ id: type, type, ...values });
 
@@ -225,6 +233,78 @@ test('uploaded media survives backend reopening and flows into exports, checks, 
     for (const file of [...files, filename]) await rm(file, { force: true });
     if (files.length) await rmdir(path.join(directory, 'media'));
     await rmdir(directory);
+  }
+});
+
+test('campaign footers persist, preview missing logos and embed the logo in test and queued mail', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bulk-mail-footer-'));
+  const db = openDatabase(path.join(dir, 'campaign.sqlite'));
+  try {
+    const now = new Date().toISOString();
+    db.prepare(
+      "INSERT INTO smtp_accounts VALUES ('smtp',NULL,'Test','smtp.example.test',587,'starttls','user',?,'Example','sender@example.test','',1,1,'connected',?,?,?,'password')",
+    ).run(Buffer.from('test'), now, now, now);
+    saveSettings(db, { deliveryMode: 'direct', businessAddress: '12 Example Road' });
+    const { contact } = createContact(db, null, {
+      fullName: 'Subscriber', email: 'person@example.test', phone: '123',
+      company: 'Example', subscriptionStatus: 'subscribed',
+      consentSource: 'Website', consentAt: '2025-01-01',
+    });
+    const bytes = await sharp({
+      create: { width: 400, height: 200, channels: 3, background: '#274466' },
+    }).png().toBuffer();
+    const { media } = await uploadMedia(db, {
+      name: 'logo.png', fileData: bytes.toString('base64'),
+    });
+    const input = {
+      name: 'Logo test', subject: 'News', customHtml: '<p>Body</p>',
+      contactIds: [contact.id], footerLogoId: media.id,
+      footerDetails: 'A & B <Support>\nPhone 123',
+    };
+    assert.equal(createCampaignDraft(db, null, { ...input, footerLogoId: 'missing' }).ok, false);
+    assert.equal(createCampaignDraft(db, null, { ...input, footerDetails: 'a'.repeat(501) }).ok, false);
+    const { campaign } = createCampaignDraft(db, null, input);
+    const copy = duplicateCampaignDraft(db, null, campaign.id).campaign;
+    assert.equal(copy.footerLogoId, media.id);
+    assert.equal(copy.footerDetails, input.footerDetails);
+    const without = updateCampaignDraft(db, null, copy.id, {
+      ...copy, footerLogoId: null, footerDetails: '',
+    }).campaign;
+    assert.equal(without.footerLogoId, null);
+    assert.equal(without.footerDetails, '');
+    const messages = [];
+    const options = {
+      decrypt: () => 'test',
+      createTransport: () => ({
+        close() {},
+        async sendMail(mail) {
+          messages.push(mail);
+          return { accepted: [mail.to.address] };
+        },
+      }),
+    };
+    assert.ok((await sendCampaignTest(db, campaign.id, 'admin@example.test', options)).ok);
+    assert.ok(planCampaign(db, null, campaign.id).ok);
+    archiveMedia(db, media.id);
+    await createDeliveryWorker(db, options).tick();
+    assert.equal(messages.length, 2);
+    for (const mail of messages) {
+      assert.equal(mail.attachments.length, 1);
+      assert.deepEqual(mail.attachments[0].content, bytes);
+      assert.ok(mail.html.includes('cid:' + mail.attachments[0].cid));
+      assert.match(mail.html, /Body.*width="144".*A &amp; B &lt;Support&gt;<br>Phone 123.*12 Example Road.*UNSUBSCRIBE/);
+      assert.match(mail.text, /A & B <Support>\nPhone 123/);
+    }
+    const stream = nodemailer.createTransport({ streamTransport: true, buffer: true });
+    const raw = (await stream.sendMail(messages[1])).message.toString();
+    assert.match(raw, /Content-Disposition: inline/i);
+    const headers = raw.replace(/\r?\n[ \t]+/g, ' ');
+    assert.ok(headers.includes('Content-ID: <' + messages[1].attachments[0].cid + '>'));
+    await rm(path.join(mediaDirectory(db), media.id));
+    assert.match(reviewCampaign(db, campaign.id).issues[0], /footer logo is missing/);
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

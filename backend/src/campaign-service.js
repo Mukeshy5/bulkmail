@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { campaignAudience } from './audience-service.js';
+import { mediaIdPattern } from './email-design.js';
 
 const campaignTypes = new Set([
   'marketing',
@@ -42,6 +43,8 @@ function campaignFromRow(database, row) {
     ...campaignAudience(database, row.id),
     previewText: row.preview_text,
     customHtml: row.custom_html,
+    footerLogoId: row.footer_logo_id,
+    footerDetails: row.footer_details,
     startedAt: row.started_at,
     completedAt: row.completed_at,
     scheduledAt: row.scheduled_at,
@@ -116,6 +119,19 @@ function validateDraft(database, input) {
     typeof input.previewText === 'string' ? input.previewText.trim() : '';
   const customHtml =
     typeof input.customHtml === 'string' ? input.customHtml.trim() : '';
+  const footerLogoId = input.footerLogoId ?? null;
+  const footerDetails = input.footerDetails ?? '';
+  if (
+    footerLogoId !== null &&
+    (typeof footerLogoId !== 'string' ||
+      !mediaIdPattern.test(footerLogoId) ||
+      !database
+        .prepare('SELECT 1 FROM email_media WHERE id = ?')
+        .get(footerLogoId))
+  )
+    return { ok: false, error: 'Choose a footer logo from the media library.' };
+  if (typeof footerDetails !== 'string' || footerDetails.length > 500)
+    return { ok: false, error: 'Use up to 500 characters for footer details.' };
   const existingList = database.prepare(
     'SELECT 1 FROM contact_lists WHERE id = ?',
   );
@@ -244,6 +260,8 @@ function validateDraft(database, input) {
       exclusions: JSON.stringify(exclusions),
       previewText,
       customHtml,
+      footerLogoId,
+      footerDetails: footerDetails.trim(),
       templateId,
       smtpAccountId,
     },
@@ -296,11 +314,13 @@ export function createCampaignDraft(database, actorUserId, input) {
         `INSERT INTO campaigns (
           id, created_by, name, description, campaign_type, subject,
           sender_name, sender_email, reply_to_email, recipient_list_id,
-          template_id, smtp_account_id, segment_id, exclusions, preview_text, custom_html, status, created_at, updated_at
+          template_id, smtp_account_id, segment_id, exclusions, preview_text, custom_html,
+          footer_logo_id, footer_details, status, created_at, updated_at
         ) VALUES (
           @id, @actorUserId, @name, @description, @campaignType, @subject,
           @senderName, @senderEmail, @replyToEmail, @recipientListId,
-          @templateId, @smtpAccountId, @segmentId, @exclusions, @previewText, @customHtml, 'draft', @now, @now
+          @templateId, @smtpAccountId, @segmentId, @exclusions, @previewText, @customHtml,
+          @footerLogoId, @footerDetails, 'draft', @now, @now
         )`,
       )
       .run({ id, actorUserId, ...campaign, now });
@@ -347,6 +367,8 @@ export function updateCampaignDraft(database, actorUserId, id, input) {
           exclusions = @exclusions,
           preview_text = @previewText,
           custom_html = @customHtml,
+          footer_logo_id = @footerLogoId,
+          footer_details = @footerDetails,
           updated_at = @now
         WHERE id = @id AND status = 'draft'`,
       )
@@ -386,6 +408,8 @@ export function duplicateCampaignDraft(database, actorUserId, id) {
     ...campaignAudience(database, id),
     previewText: source.preview_text,
     customHtml: source.custom_html,
+    footerLogoId: source.footer_logo_id,
+    footerDetails: source.footer_details,
     templateId: source.template_id,
     smtpAccountId: source.smtp_account_id,
   });

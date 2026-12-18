@@ -574,10 +574,21 @@
 .studio-help button {
   justify-self: start;
 }
+.email-preview-scroll {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  min-width: 0;
+}
+.email-preview-content {
+  display: block;
+  width: 100%;
+  border: 0;
+  pointer-events: none;
+}
 .studio-email-frame {
   display: block;
   width: 100%;
-  min-height: 300px;
+  height: clamp(280px, 48vh, 560px);
   border: 1px solid var(--studio-border);
   border-radius: 9px;
   background: #fff;

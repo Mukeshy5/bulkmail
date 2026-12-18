@@ -239,6 +239,8 @@ const migrations = [
   "ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';",
   simplifyContactSchema,
   'ALTER TABLE notification_reads ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1));',
+  `ALTER TABLE campaigns ADD COLUMN footer_logo_id TEXT REFERENCES email_media(id);
+   ALTER TABLE campaigns ADD COLUMN footer_details TEXT NOT NULL DEFAULT '';`,
 ];
 
 export function openDatabase(databasePath) {

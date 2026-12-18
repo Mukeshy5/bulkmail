@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { campaignAudience, resolveAudience } from './audience-service.js';
 import { notify, recordActivity, settings } from './operations.js';
 import { createAccountTransport } from './smtp-service.js';
-import { escapeHtml, sanitizeEmailMarkup } from './email-design.js';
-import { mediaAttachments } from './email-media-service.js';
+import { escapeHtml, mediaCid, sanitizeEmailMarkup } from './email-design.js';
+import { footerLogo, mediaAttachments } from './email-media-service.js';
 
 export { escapeHtml } from './email-design.js';
 
@@ -142,6 +142,11 @@ function deliveryConfig(db, campaign, test = false) {
     return problem('Set a business address in Settings.');
   if (!test && !direct && !config.publicUrl)
     return problem('Set a public HTTPS origin or choose Direct SMTP in Settings.');
+  const logo = campaign.footer_logo_id
+    ? footerLogo(db, campaign.footer_logo_id)
+    : null;
+  if (campaign.footer_logo_id && !logo)
+    return problem('The footer logo is missing. Replace or remove it in Message.');
   const content = {
     deliveryMode: 'public',
     subject,
@@ -151,6 +156,8 @@ function deliveryConfig(db, campaign, test = false) {
         ? ''
         : template?.text_body || '',
     previewText: campaign.preview_text,
+    footerLogo: logo,
+    footerDetails: campaign.footer_details || '',
     address: config.businessAddress,
     sender: campaign.sender_name || account.sender_name,
     from: campaign.sender_email || account.sender_email,
@@ -394,6 +401,18 @@ function trackedHtml(db, delivery, recipient, unsubscribe, html) {
   return html;
 }
 
+function footerBranding({ footerLogo: logo, footerDetails, sender }) {
+  if (!logo && !footerDetails) return '';
+  const image = logo
+    ? `<img src="cid:${mediaCid(logo.id)}" alt="${escapeHtml(sender)} logo" width="${logo.width}" style="display:block;max-width:100%;height:auto;margin:0 auto 8px;border:0">`
+    : '';
+  const details = escapeHtml(footerDetails || '').replace(/\r\n?|\n/g, '<br>');
+  return (
+    '<div style="padding:18px 12px 8px;text-align:center;font:14px/1.5 Arial,sans-serif;color:#334155;background:#fff">' +
+    image + details + '</div>'
+  );
+}
+
 async function message(db, delivery, contact, recipient = null) {
   const direct = delivery.deliveryMode === 'direct';
   const unsubscribe = direct
@@ -420,6 +439,7 @@ async function message(db, delivery, contact, recipient = null) {
   const replyInstructions = 'To unsubscribe, reply with UNSUBSCRIBE or email ';
   const link = '<a href="' + escapeHtml(unsubscribe) + '">';
   const footer =
+    footerBranding(delivery) +
     '<p>' +
     escapeHtml(delivery.sender) +
     ' · ' +
@@ -451,6 +471,7 @@ async function message(db, delivery, contact, recipient = null) {
     text:
       personalize(text, contact, unsubscribe) +
       '\n\n' +
+      (delivery.footerDetails ? delivery.footerDetails + '\n' : '') +
       delivery.sender +
       '\n' +
       delivery.address +
