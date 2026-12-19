@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, PageHeading, useToast } from './ui.jsx';
 import {
   Action,
@@ -485,12 +485,56 @@ export function SignupForms({ canEdit }) {
   );
 }
 
-export function Suppression({ canEdit }) {
+export function Suppression({ canEdit, initialAction, navigate }) {
   const [revision, setRevision] = useState(0);
   const query = useQuery('suppressions', undefined, revision);
   const [email, setEmail] = useState('');
   const [reason, setReason] = useState('blocked');
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const showToast = useToast();
+  const initialEmail = useRef(initialAction?.email || '');
+  useEffect(() => {
+    if (!initialEmail.current || !query.data) return;
+    const row = query.data.rows.find(
+      (item) => item.email.toLowerCase() === initialEmail.current.toLowerCase(),
+    );
+    initialEmail.current = '';
+    if (row) setEditing({ ...row });
+  }, [query.data]);
+
+  async function saveSuppression(event) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await call('saveSuppression', editing);
+      setEditing(null);
+      setRevision((value) => value + 1);
+      showToast('Suppression record updated.');
+    } catch (cause) {
+      showToast(cause.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSuppression(row) {
+    if (!window.confirm(
+      `Remove ${row.email} from the global suppression list? The contact's current subscription status and unsubscribe history will stay unchanged.`,
+    )) return;
+    setBusy(true);
+    try {
+      await call('deleteSuppression', row.email);
+      setRevision((value) => value + 1);
+      showToast('Suppression record removed.');
+    } catch (cause) {
+      showToast(cause.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="studio-page">
       <PageHeading
@@ -523,6 +567,7 @@ export function Suppression({ canEdit }) {
           <Field label="Reason">
             <select value={reason} onChange={(e) => setReason(e.target.value)}>
               <option value="blocked">Blocked</option>
+              <option value="bounced">Bounced</option>
               <option value="unsubscribed">Unsubscribed</option>
             </select>
           </Field>
@@ -535,8 +580,59 @@ export function Suppression({ canEdit }) {
       <QueryState query={query} />
       {query.data && (
         <section className="studio-card">
-          <DataTable rows={query.data.rows} />
+          <DataTable
+            rows={query.data.rows}
+            renderActions={canEdit && ((row) => (
+              <div className="studio-actions">
+                <Action disabled={busy} onClick={() => setEditing({ ...row })}>
+                  Edit
+                </Action>
+                <Action danger disabled={busy} onClick={() => deleteSuppression(row)}>
+                  Delete
+                </Action>
+                {navigate && (
+                  <Action onClick={() => navigate('contacts', { search: row.email })}>
+                    Manage contact
+                  </Action>
+                )}
+              </div>
+            ))}
+          />
         </section>
+      )}
+      {editing && (
+        <Modal title="Edit suppression record" onClose={() => setEditing(null)}>
+          <form className="studio-form" onSubmit={saveSuppression}>
+            <Field label="Email address">
+              <input value={editing.email} disabled />
+            </Field>
+            <Field label="Reason">
+              <select
+                value={editing.reason}
+                onChange={(event) => setEditing({ ...editing, reason: event.target.value })}
+              >
+                <option value="blocked">Blocked</option>
+                <option value="bounced">Bounced</option>
+                <option value="unsubscribed">Unsubscribed</option>
+              </select>
+            </Field>
+            <Field label="Source" wide>
+              <input
+                required
+                maxLength={120}
+                value={editing.source}
+                onChange={(event) => setEditing({ ...editing, source: event.target.value })}
+              />
+            </Field>
+            <p className="studio-muted studio-wide">
+              Changing the reason updates the matching contact status. Removing this record does not erase unsubscribe history.
+            </p>
+            <div className="studio-actions studio-wide">
+              <Action onClick={() => setEditing(null)}>Cancel</Action>
+              <Action primary type="submit" disabled={busy}>Save changes</Action>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

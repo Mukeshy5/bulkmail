@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { PageHeading, useToast } from './ui.jsx';
+import { Modal, PageHeading, useToast } from './ui.jsx';
 import {
   Action,
   call,
@@ -273,7 +273,18 @@ export default function Analytics({
           {!overview && (
             <section className="studio-card">
               <h2>Campaign comparison</h2>
-              <DataTable rows={data.campaigns} omit={['id']} />
+              <DataTable
+                rows={data.campaigns}
+                omit={['id']}
+                renderActions={
+                  canEdit &&
+                  ((row) => (
+                    <Action onClick={() => navigate('campaigns', { openId: row.id })}>
+                      Manage
+                    </Action>
+                  ))
+                }
+              />
             </section>
           )}
           {overview && (
@@ -343,18 +354,60 @@ export default function Analytics({
   );
 }
 
-export function Reports({ defaultType = 'campaigns', locked = false }) {
+export function Reports({
+  defaultType = 'campaigns',
+  locked = false,
+  canEdit = false,
+  navigate,
+}) {
   const [type, setType] = useState(defaultType);
   const [range, setRange] = useState(() => rangeFor('30'));
   const input = useMemo(() => ({ ...range, type }), [range, type]);
-  const query = useQuery('report', input);
+  const [revision, setRevision] = useState(0);
+  const query = useQuery('report', input, revision);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(null);
   const showToast = useToast();
+  const canManageRows = canEdit && !['daily', 'monthly'].includes(type);
   async function exportFile(format) {
     setBusy(true);
     try {
       const result = await call('exportReport', { ...input, format });
       if (result.ok) showToast('Report exported.');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveRecord(event) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await call('saveReportRecord', { ...editing, type });
+      setEditing(null);
+      setRevision((value) => value + 1);
+      showToast('Report record updated.');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function deleteRecord(row) {
+    const subject = type === 'unsubscribes' ? row.email : row.email || 'this record';
+    const confirmation = type === 'unsubscribes'
+      ? `Delete unsubscribe history for ${subject}? The address will stay suppressed.`
+      : `Delete this ${type === 'bounces' ? 'bounce' : 'complaint'} record? Any suppression entry will stay in place.`;
+    if (!window.confirm(confirmation)) return;
+    setBusy(true);
+    try {
+      await call('deleteReportRecord', {
+        type,
+        id: type === 'unsubscribes' ? row.email : row.id,
+      });
+      setRevision((value) => value + 1);
+      showToast('Report record deleted.');
     } catch (error) {
       showToast(error.message, 'error');
     } finally {
@@ -395,8 +448,120 @@ export function Reports({ defaultType = 'campaigns', locked = false }) {
       <QueryState query={query} />
       {query.data && (
         <section className="studio-card">
-          <DataTable rows={query.data.rows} omit={['id']} />
+          <DataTable
+            rows={query.data.rows}
+            omit={['id', 'campaignId']}
+            renderActions={canManageRows && ((row) => (
+              <div className="studio-actions">
+                {type === 'campaigns' || type === 'queue' ? (
+                  <Action
+                    onClick={() =>
+                      navigate('campaigns', {
+                        openId: type === 'campaigns' ? row.id : row.campaignId,
+                        search: row.campaign || row.name,
+                      })
+                    }
+                  >
+                    {type === 'campaigns' ? 'Manage campaign' : 'Manage campaign queue'}
+                  </Action>
+                ) : ['unsubscribes', 'bounces', 'complaints'].includes(type) ? (
+                  <>
+                    <Action
+                      disabled={busy}
+                      onClick={() => setEditing({
+                        id: type === 'unsubscribes' ? row.email : row.id,
+                        ...(type === 'unsubscribes'
+                          ? { source: row.source }
+                          : type === 'bounces'
+                            ? { category: row.category, provider: row.provider }
+                            : { detail: row.detail || '' }),
+                      })}
+                    >
+                      Edit
+                    </Action>
+                    <Action danger disabled={busy} onClick={() => deleteRecord(row)}>
+                      Delete
+                    </Action>
+                    {type === 'unsubscribes' && navigate && (
+                      <Action onClick={() => navigate('suppression', { email: row.email })}>
+                        Manage suppression
+                      </Action>
+                    )}
+                  </>
+                ) : type === 'contacts' || type === 'subscribers' ? (
+                  <Action onClick={() => navigate('contacts', { search: row.email })}>
+                    Manage contact
+                  </Action>
+                ) : type === 'lists' ? (
+                  <Action onClick={() => navigate('lists', { search: row.name })}>
+                    Manage list
+                  </Action>
+                ) : type === 'smtp' ? (
+                  <Action onClick={() => navigate('smtp', { search: row.name })}>
+                    Manage SMTP account
+                  </Action>
+                ) : null}
+              </div>
+            ))}
+          />
         </section>
+      )}
+      {editing && (
+        <Modal
+          title={`Edit ${type === 'unsubscribes' ? 'unsubscribe' : type === 'bounces' ? 'bounce' : 'complaint'}`}
+          onClose={() => setEditing(null)}
+        >
+          <form className="studio-form" onSubmit={saveRecord}>
+            {type === 'unsubscribes' && (
+              <>
+                <Field label="Email address">
+                  <input value={editing.id} disabled />
+                </Field>
+                <Field label="Source">
+                  <input
+                    required
+                    maxLength={120}
+                    value={editing.source}
+                    onChange={(event) => setEditing({ ...editing, source: event.target.value })}
+                  />
+                </Field>
+              </>
+            )}
+            {type === 'bounces' && (
+              <>
+                <Field label="Category">
+                  <input
+                    required
+                    maxLength={80}
+                    value={editing.category}
+                    onChange={(event) => setEditing({ ...editing, category: event.target.value })}
+                  />
+                </Field>
+                <Field label="Provider">
+                  <input
+                    required
+                    maxLength={120}
+                    value={editing.provider}
+                    onChange={(event) => setEditing({ ...editing, provider: event.target.value })}
+                  />
+                </Field>
+              </>
+            )}
+            {type === 'complaints' && (
+              <Field label="Details" wide>
+                <textarea
+                  maxLength={500}
+                  value={editing.detail}
+                  onChange={(event) => setEditing({ ...editing, detail: event.target.value })}
+                />
+              </Field>
+            )}
+            <div className="studio-actions studio-wide">
+              <Action onClick={() => setEditing(null)}>Cancel</Action>
+              <Action primary type="submit" disabled={busy}>Save changes</Action>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

@@ -70,6 +70,7 @@ export function DataTable({
   rows = [],
   omit = [],
   empty = 'No records for this view.',
+  renderActions,
 }) {
   if (!rows.length) return <p className="studio-empty">{empty}</p>;
   const columns = Object.keys(rows[0]).filter((key) => !omit.includes(key));
@@ -81,6 +82,7 @@ export function DataTable({
             {columns.map((key) => (
               <th key={key}>{key.replaceAll('_', ' ')}</th>
             ))}
+            {renderActions && <th>Manage</th>}
           </tr>
         </thead>
         <tbody>
@@ -89,6 +91,7 @@ export function DataTable({
               {columns.map((key) => (
                 <td key={key}>{row[key] ?? '—'}</td>
               ))}
+              {renderActions && <td>{renderActions(row)}</td>}
             </tr>
           ))}
         </tbody>

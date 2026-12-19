@@ -163,6 +163,7 @@ export default function Campaigns({
             ? 'Campaign and delivery history deleted.'
             : 'Campaign updated.',
       );
+      if (action === 'delete' && selected?.id === row.id) setSelected(null);
       refresh();
     } catch (cause) {
       showToast(cause.message, 'error');
@@ -330,8 +331,14 @@ export default function Campaigns({
         <CampaignDetails
           row={selected}
           resources={resources}
+          canEdit={canEdit}
           canSend={canSend}
           onClose={() => setSelected(null)}
+          onEdit={() => {
+            setSelected(null);
+            setDraft(selected);
+          }}
+          onDelete={() => change(selected, 'delete')}
           onChanged={() => {
             setSelected(null);
             refresh();
@@ -791,7 +798,16 @@ function Draft({ draft, resources, onClose, onSaved, onEditTemplate }) {
   );
 }
 
-function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
+function CampaignDetails({
+  row,
+  resources,
+  canEdit,
+  canSend,
+  onClose,
+  onEdit,
+  onDelete,
+  onChanged,
+}) {
   const review = useQuery('review', row.id, 0, 3000);
   const metrics = useQuery('metrics', row.id, 0, 3000);
   const [timezone, setTimezone] = useState(
@@ -836,6 +852,20 @@ function CampaignDetails({ row, resources, canSend, onClose, onChanged }) {
   return (
     <Modal title={row.name} onClose={onClose} size={campaignDialogSize}>
       <div className="studio-page" style={{ marginTop: 20 }}>
+        {canEdit && (row.status === 'draft' || deletableStatuses.has(row.status)) && (
+          <div className="studio-actions">
+            {row.status === 'draft' && (
+              <Action disabled={busy} onClick={onEdit}>
+                Edit campaign
+              </Action>
+            )}
+            {deletableStatuses.has(row.status) && (
+              <Action danger disabled={busy} onClick={onDelete}>
+                Delete campaign
+              </Action>
+            )}
+          </div>
+        )}
         <p>
           <strong>Subject</strong>{' '}
           {row.subject || template?.subject || 'Pending'}

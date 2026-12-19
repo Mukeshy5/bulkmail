@@ -27,6 +27,14 @@ contextBridge.exposeInMainWorld('bulkMail', {
     suppressions: (input) =>
       ipcRenderer.invoke('workspace:suppressions', input),
     suppress: (input) => ipcRenderer.invoke('workspace:suppress', input),
+    saveSuppression: (input) =>
+      ipcRenderer.invoke('workspace:saveSuppression', input),
+    deleteSuppression: (email) =>
+      ipcRenderer.invoke('workspace:deleteSuppression', email),
+    saveReportRecord: (input) =>
+      ipcRenderer.invoke('workspace:saveReportRecord', input),
+    deleteReportRecord: (input) =>
+      ipcRenderer.invoke('workspace:deleteReportRecord', input),
     forms: (input) => ipcRenderer.invoke('workspace:forms', input),
     saveForm: (input) => ipcRenderer.invoke('workspace:saveForm', input),
     deleteForm: (input) => ipcRenderer.invoke('workspace:deleteForm', input),

@@ -143,7 +143,7 @@ export function registerWorkspaceRoutes(
     if (
       email.length > 254 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ||
-      !['blocked', 'unsubscribed'].includes(reason)
+      !['blocked', 'bounced', 'unsubscribed'].includes(reason)
     )
       return failed('Enter a valid email and reason.');
     db.transaction(() => {
@@ -160,6 +160,124 @@ export function registerWorkspaceRoutes(
       ).run(reason, now, email);
       recordActivity(db, user.id, 'contact.suppressed', 'contact', null, email);
     }).immediate();
+    return { ok: true };
+  });
+  handle('saveSuppression', (input, user) => {
+    const email =
+      typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
+    const reason = input?.reason;
+    const source = typeof input?.source === 'string' ? input.source.trim() : '';
+    if (
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ||
+      !['blocked', 'bounced', 'unsubscribed'].includes(reason) ||
+      !source ||
+      source.length > 120
+    )
+      return failed('Enter a valid email, reason, and source.');
+    const existing = db
+      .prepare('SELECT created_at FROM suppression_list WHERE email = ?')
+      .get(email);
+    if (!existing) return failed('This suppression record no longer exists.');
+    db.transaction(() => {
+      db.prepare(
+        'UPDATE suppression_list SET reason = ?, source = ? WHERE email = ?',
+      ).run(reason, source, email);
+      if (reason === 'unsubscribed')
+        db.prepare(
+          'INSERT OR IGNORE INTO unsubscribe_list VALUES (?, ?, ?)',
+        ).run(email, source, existing.created_at);
+      db.prepare(
+        'UPDATE contacts SET subscription_status = ?, updated_at = ? WHERE email = ?',
+      ).run(reason, new Date().toISOString(), email);
+      recordActivity(db, user.id, 'suppression.updated', 'suppression', email, reason);
+    }).immediate();
+    return { ok: true };
+  });
+  handle('deleteSuppression', (email, user) => {
+    const result = db
+      .prepare('DELETE FROM suppression_list WHERE email = ?')
+      .run(email);
+    if (result.changes)
+      recordActivity(
+        db,
+        user.id,
+        'suppression.deleted',
+        'suppression',
+        email,
+        'Suppression record removed; contact subscription status was preserved.',
+      );
+    return result.changes ? { ok: true } : failed('Suppression record not found.');
+  });
+  handle('saveReportRecord', (input, user) => {
+    const id = typeof input?.id === 'string' ? input.id : '';
+    const type = input?.type;
+    if (!id || id.length > 200)
+      return failed('Choose a valid report record.');
+    let result;
+    if (type === 'unsubscribes') {
+      const source = typeof input.source === 'string' ? input.source.trim() : '';
+      if (!source || source.length > 120)
+        return failed('Enter a source up to 120 characters.');
+      result = db
+        .prepare('UPDATE unsubscribe_list SET source = ? WHERE email = ?')
+        .run(source, id);
+      if (result.changes)
+        db.prepare(
+          "UPDATE suppression_list SET source = ? WHERE email = ? AND reason = 'unsubscribed'",
+        ).run(source, id);
+    } else if (type === 'bounces') {
+      const category =
+        typeof input.category === 'string' ? input.category.trim() : '';
+      const provider =
+        typeof input.provider === 'string' ? input.provider.trim() : '';
+      if (!category || category.length > 80 || !provider || provider.length > 120)
+        return failed('Enter a bounce category and provider.');
+      result = db
+        .prepare('UPDATE bounce_logs SET category = ?, provider = ? WHERE id = ?')
+        .run(category, provider, id);
+      if (result.changes)
+        db.prepare('UPDATE tracking_events SET detail = ? WHERE id = ?').run(
+          category,
+          id,
+        );
+    } else if (type === 'complaints') {
+      const detail =
+        typeof input.detail === 'string' ? input.detail.trim() : '';
+      if (detail.length > 500)
+        return failed('Complaint details must be 500 characters or fewer.');
+      result = db
+        .prepare("UPDATE tracking_events SET detail = ? WHERE id = ? AND kind = 'complaint'")
+        .run(detail, id);
+    } else return failed('This report record cannot be edited.');
+    if (!result.changes) return failed('Report record not found.');
+    recordActivity(db, user.id, 'report.record.updated', type, id, 'Report record updated.');
+    return { ok: true };
+  });
+  handle('deleteReportRecord', (input, user) => {
+    const id = typeof input?.id === 'string' ? input.id : '';
+    const type = input?.type;
+    if (!id || id.length > 200) return failed('Choose a valid report record.');
+    let changes = 0;
+    if (type === 'unsubscribes') {
+      const result = db.transaction(() => {
+        const removed = db
+          .prepare('DELETE FROM unsubscribe_list WHERE email = ?')
+          .run(id);
+        db.prepare(
+          "DELETE FROM tracking_events WHERE kind = 'unsubscribe' AND recipient_id IN (SELECT id FROM campaign_recipients WHERE email = ?)",
+        ).run(id);
+        return removed.changes;
+      }).immediate();
+      changes = result;
+    } else if (type === 'bounces' || type === 'complaints') {
+      const kind = type === 'bounces' ? 'bounce' : 'complaint';
+      changes = db
+        .prepare('DELETE FROM tracking_events WHERE id = ? AND kind = ?')
+        .run(id, kind).changes;
+    } else return failed('This report record cannot be deleted.');
+    if (!changes) return failed('Report record not found.');
+    recordActivity(db, user.id, 'report.record.deleted', type, id, 'Report record deleted.');
     return { ok: true };
   });
   handle('forms', () => ({ ok: true, forms: listForms(db) }));

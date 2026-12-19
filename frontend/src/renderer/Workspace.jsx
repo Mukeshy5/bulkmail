@@ -302,13 +302,32 @@ export default function Workspace({ user, onSignOut }) {
                 navigate={navigate}
               />
             )}
-            {page === 'smtp' && <SmtpAccounts canManage />}
-            {page === 'analytics' && <Analytics navigate={navigate} />}
-            {page === 'reports' && <Reports />}
+            {page === 'smtp' && (
+              <SmtpAccounts canManage initialAction={action} />
+            )}
+            {page === 'analytics' && (
+              <Analytics navigate={navigate} canEdit />
+            )}
+            {page === 'reports' && (
+              <Reports canEdit navigate={navigate} />
+            )}
             {['queue', 'unsubscribes', 'bounces', 'complaints'].includes(
               page,
-            ) && <Reports locked defaultType={page} />}
-            {page === 'suppression' && <Suppression canEdit />}
+            ) && (
+              <Reports
+                locked
+                canEdit
+                navigate={navigate}
+                defaultType={page}
+              />
+            )}
+            {page === 'suppression' && (
+              <Suppression
+                canEdit
+                initialAction={action}
+                navigate={navigate}
+              />
+            )}
             {page === 'notifications' && (
               <Notifications
                 query={notificationQuery}

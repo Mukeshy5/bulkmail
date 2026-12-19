@@ -24,14 +24,21 @@ const presets = {
   office: { host: 'smtp.office365.com', authType: 'microsoft' },
 };
 
-export default function SmtpAccounts({ canManage }) {
+export default function SmtpAccounts({ canManage, initialAction }) {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState(undefined);
   const [testingId, setTestingId] = useState(null);
+  const [search, setSearch] = useState(initialAction?.search || '');
   const showToast = useToast();
+  const visibleAccounts = accounts.filter((account) =>
+    [account.name, account.host, account.senderEmail]
+      .join(' ')
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  );
 
   useEffect(() => {
     let active = true;
@@ -154,6 +161,16 @@ export default function SmtpAccounts({ canManage }) {
         }
       />
 
+      <label className="block max-w-md text-sm font-medium text-slate-700">
+        <span className="mb-1 block">Search SMTP accounts</span>
+        <input
+          type="search"
+          className="w-full rounded-lg border border-slate-300 px-3 py-2"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </label>
+
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         {error && (
           <p className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-sm text-rose-700">
@@ -164,9 +181,9 @@ export default function SmtpAccounts({ canManage }) {
           <p className="p-8 text-center text-sm text-slate-500">
             Loading SMTP accounts…
           </p>
-        ) : accounts.length ? (
+        ) : visibleAccounts.length ? (
           <div className="divide-y divide-slate-100">
-            {accounts.map((account) => (
+            {visibleAccounts.map((account) => (
               <article
                 className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6"
                 key={account.id}
@@ -264,11 +281,12 @@ export default function SmtpAccounts({ canManage }) {
               ✉
             </div>
             <h2 className="mt-4 font-semibold text-slate-900">
-              No SMTP accounts yet
+              {accounts.length ? 'No matching SMTP accounts' : 'No SMTP accounts yet'}
             </h2>
             <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-              Add your organization’s SMTP account to verify a connection.
-              Credentials are stored securely on this device.
+              {accounts.length
+                ? 'Try another name, host, or sender email.'
+                : 'Add your organization’s SMTP account to verify a connection. Credentials are stored securely on this device.'}
             </p>
             {canManage && (
               <button

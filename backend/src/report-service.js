@@ -210,28 +210,28 @@ export function report(db, input) {
   } else {
     const queries = {
       contacts:
-        'SELECT full_name, email, company, phone, subscription_status, created_at FROM contacts WHERE ' +
+        'SELECT id, full_name, email, company, phone, subscription_status, created_at FROM contacts WHERE ' +
         condition('created_at'),
       lists:
-        'SELECT l.name, l.description, l.created_at, (SELECT count(*) FROM contact_list_members m WHERE m.list_id = l.id) AS contacts FROM contact_lists l WHERE ' +
+        'SELECT l.id, l.name, l.description, l.created_at, (SELECT count(*) FROM contact_list_members m WHERE m.list_id = l.id) AS contacts FROM contact_lists l WHERE ' +
         condition('l.created_at'),
       subscribers:
-        "SELECT full_name, email, consent_source, consent_at FROM contacts WHERE subscription_status = 'subscribed' AND " +
+        "SELECT id, full_name, email, consent_source, consent_at FROM contacts WHERE subscription_status = 'subscribed' AND " +
         condition('consent_at'),
       bounces:
-        'SELECT r.email, b.category, b.provider, c.name AS campaign, e.created_at FROM bounce_logs b JOIN tracking_events e ON e.id = b.id JOIN campaign_recipients r ON r.id = e.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE ' +
+        'SELECT e.id, r.email, b.category, b.provider, c.name AS campaign, e.created_at FROM bounce_logs b JOIN tracking_events e ON e.id = b.id JOIN campaign_recipients r ON r.id = e.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE ' +
         condition('e.created_at'),
       complaints:
-        "SELECT r.email, c.name AS campaign, e.created_at FROM tracking_events e JOIN campaign_recipients r ON r.id = e.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE e.kind = 'complaint' AND " +
+        "SELECT e.id, e.detail, r.email, c.name AS campaign, e.created_at FROM tracking_events e JOIN campaign_recipients r ON r.id = e.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE e.kind = 'complaint' AND " +
         condition('e.created_at'),
       unsubscribes:
         'SELECT email, source, created_at FROM unsubscribe_list WHERE ' +
         condition('created_at'),
       smtp:
-        'SELECT name, host, sender_email, connection_status, last_tested_at FROM smtp_accounts WHERE ' +
+        'SELECT id, name, host, sender_email, connection_status, last_tested_at FROM smtp_accounts WHERE ' +
         condition('created_at'),
       queue:
-        'SELECT c.name AS campaign, r.email, q.state, q.attempts, q.next_at, q.updated_at FROM email_queue q JOIN campaign_recipients r ON r.id = q.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE ' +
+        'SELECT c.id AS campaignId, c.name AS campaign, r.email, q.state, q.attempts, q.next_at, q.updated_at FROM email_queue q JOIN campaign_recipients r ON r.id = q.recipient_id JOIN campaigns c ON c.id = r.campaign_id WHERE ' +
         condition('q.updated_at'),
     };
     rows = withRange(db, queries[type], range);
